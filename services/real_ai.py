@@ -10,11 +10,13 @@ KHONG dat API key trong ma nguon; doc tu bien moi truong hoac file .env cuc bo.
 """
 from __future__ import annotations
 
-import atexit, base64, io, json, os, re, subprocess, tempfile, threading, time, unicodedata, wave
+import atexit, base64, io, json, os, re, subprocess, sys, tempfile, threading, time, unicodedata, wave
 from typing import Optional, Tuple
 
 import numpy as np
 import requests
+
+from services.mac_tts import MacSayTTS
 
 SAMPLE_RATE = 16000
 API_BASE = "https://generativelanguage.googleapis.com/v1beta"
@@ -112,7 +114,7 @@ class _WarmSapiTTS:
             self._proc = None
 
 
-_sapi_worker = _WarmSapiTTS()
+_sapi_worker = MacSayTTS() if sys.platform == "darwin" else _WarmSapiTTS()
 _http = requests.Session()
 
 
