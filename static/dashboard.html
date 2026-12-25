@@ -1,0 +1,226 @@
+<!doctype html>
+<html lang="vi">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1">
+<title>VoiceBridge 2026 — Live Dashboard</title>
+<style>
+  :root{--bg:#0b1120;--card:#131c31;--line:#23304d;--txt:#e6edf7;--muted:#8fa3c2;--acc:#38bdf8;--ok:#22c55e;--warn:#f59e0b;--err:#ef4444;--spk:#a78bfa}
+  *{box-sizing:border-box} body{margin:0;background:radial-gradient(circle at top right,#172544,#0b1120 55%);color:var(--txt);font-family:Segoe UI,system-ui,-apple-system,sans-serif;min-height:100vh}
+  .wrap{max-width:1180px;margin:0 auto;padding:18px 20px 30px}
+  .hdr{display:flex;flex-wrap:wrap;gap:12px;align-items:center;justify-content:space-between;margin-bottom:16px}
+  .title{display:flex;align-items:center;gap:12px}
+  .logo{width:40px;height:40px;border-radius:10px;background:linear-gradient(135deg,#0ea5e9,#6366f1);display:grid;place-items:center;font-weight:800;font-size:18px}
+  h1{margin:0;font-size:20px;letter-spacing:.2px} .sub{font-size:12px;color:var(--muted);margin-top:2px}
+  .hdr-right{display:flex;flex-wrap:wrap;gap:8px;align-items:center}
+  .chip{padding:5px 10px;border-radius:999px;font-size:12px;background:#1a2540;border:1px solid var(--line);color:var(--muted)}
+  .chip.ok{color:#86efac;border-color:#166534;background:#0f291e} .chip.bad{color:#fca5a5;border-color:#7f1d1d;background:#2a1215}
+  .pill{padding:7px 15px;border-radius:999px;font-weight:700;font-size:13px;letter-spacing:.6px;border:1px solid transparent;display:inline-flex;align-items:center;gap:7px}
+  .dot{width:9px;height:9px;border-radius:50%;background:currentColor}
+  .st-IDLE{color:#cbd5e1;background:#1e293b;border-color:#334155}
+  .st-LISTEN{color:#fca5a5;background:#3f1419;border-color:#dc2626} .st-LISTEN .dot{animation:pulse .9s infinite}
+  .st-THINK{color:#fde68a;background:#3b2b0a;border-color:#d97706} .st-THINK .dot{animation:pulse .7s infinite}
+  .st-SPEAK{color:#c4b5fd;background:#261a47;border-color:#7c3aed} .st-SPEAK .dot{animation:pulse .8s infinite}
+  .st-ERROR{color:#fecaca;background:#450a0a;border-color:#ef4444}
+  @keyframes pulse{0%,100%{opacity:1;transform:scale(1)}50%{opacity:.4;transform:scale(1.35)}}
+  button{background:#1d2a46;color:var(--txt);border:1px solid var(--line);padding:6px 12px;border-radius:8px;font-size:12px;cursor:pointer}
+  button:hover{background:#263759}
+  .hero{background:var(--card);border:1px solid var(--line);border-radius:16px;padding:20px 22px;margin-bottom:14px;box-shadow:0 12px 30px rgba(0,0,0,.28)}
+  .hero-top{display:flex;flex-wrap:wrap;justify-content:space-between;align-items:center;gap:8px;margin-bottom:12px}
+  .lang-badge{display:inline-flex;align-items:center;gap:6px;padding:4px 12px;border-radius:999px;font-size:12px;font-weight:600;background:#102a43;color:#7dd3fc;border:1px solid #0284c7}
+  .metrics{display:flex;flex-wrap:wrap;gap:8px}
+  .mchip{font-size:12px;padding:4px 9px;border-radius:7px;background:#0e172a;border:1px solid var(--line);color:#cbd5e1}
+  .mchip b{color:var(--acc)}
+  .vi-box{font-size:24px;color:#e2e8f0;line-height:1.35;margin-bottom:10px;min-height:34px}
+  .en-box{font-size:32px;font-weight:700;color:#7dd3fc;line-height:1.28;min-height:42px}
+  .lbl{font-size:11px;text-transform:uppercase;letter-spacing:.9px;color:var(--muted);margin-bottom:4px}
+  .grid{display:grid;grid-template-columns:repeat(auto-fit,minmax(175px,1fr));gap:10px;margin-bottom:14px}
+  .stat{background:var(--card);border:1px solid var(--line);border-radius:12px;padding:12px 14px}
+  .stat .v{font-size:20px;font-weight:700;margin-top:4px} .stat .s{font-size:11px;color:var(--muted);margin-top:3px}
+  .bar{height:7px;background:#0b1325;border-radius:999px;overflow:hidden;margin-top:8px;border:1px solid #1f2e4c}
+  .bar>i{display:block;height:100%;background:linear-gradient(90deg,#22c55e,#38bdf8);width:100%;transition:width .25s}
+  .zero{color:var(--ok)} .nonzero{color:var(--err)}
+  .hist{background:var(--card);border:1px solid var(--line);border-radius:14px;padding:14px 16px}
+  .hist h2{margin:0 0 10px;font-size:14px;color:#cbd5e1;display:flex;justify-content:space-between;align-items:center}
+  .list{display:flex;flex-direction:column;gap:8px;max-height:360px;overflow-y:auto;padding-right:4px}
+  .row{background:#0e1628;border:1px solid var(--line);border-radius:10px;padding:10px 13px}
+  .row-meta{display:flex;flex-wrap:wrap;gap:8px;align-items:center;font-size:11px;color:var(--muted);margin-bottom:5px}
+  .row-lang{color:#7dd3fc;background:#102a43;border:1px solid #0369a1;padding:1px 8px;border-radius:999px;font-weight:600}
+  .row-vi{font-size:15px;color:#e2e8f0;margin-bottom:2px}
+  .row-en{font-size:16px;font-weight:600;color:#93c5fd}
+  .empty{color:var(--muted);font-size:13px;padding:18px;text-align:center}
+</style>
+</head>
+<body>
+<div class="wrap">
+  <div class="hdr">
+    <div class="title">
+      <div class="logo">VB</div>
+      <div>
+        <h1>VoiceBridge 2026 — Live Demo</h1>
+        <div class="sub">Basys 3 XC7A35T · 100 MHz · 0 IP · 8.17% LUT · WNS +0.565 ns · UART 2 Mbps</div>
+      </div>
+    </div>
+    <div class="hdr-right">
+      <span id="connChip" class="chip bad">FPGA: Chờ kết nối</span>
+      <span id="engChip" class="chip">Engine: --</span>
+      <span id="statusPill" class="pill st-IDLE"><span class="dot"></span><span id="statusTxt">IDLE</span></span>
+      <button id="clrBtn" type="button">Clear</button>
+    </div>
+  </div>
+
+  <div class="hero">
+    <div class="hero-top">
+      <span id="heroLang" class="lang-badge">Ngôn ngữ / Phương ngữ: --</span>
+      <div class="metrics">
+        <span class="mchip">AI: <b id="mStt">--</b> ms</span>
+        <span class="mchip">TTS: <b id="mTts">--</b> ms</span>
+        <span class="mchip">FPGA E2E: <b id="mE2e">--</b> ms</span>
+        <span class="mchip">Audio: <b id="mDur">--</b> s</span>
+      </div>
+    </div>
+    <div class="lbl">Câu gốc (Bắc · Trung · Nam · Dân tộc)</div>
+    <div id="heroVi" class="vi-box">Hãy nói vào mic INMP441 trên board Basys 3…</div>
+    <div class="lbl">Bản dịch tiếng Anh</div>
+    <div id="heroEn" class="en-box">—</div>
+  </div>
+
+  <div class="grid">
+    <div class="stat">
+      <div class="lbl">Speaker FIFO Free</div>
+      <div class="v"><span id="hwFifo">32768</span> <span style="font-size:13px;color:var(--muted)">/ 32768 B</span></div>
+      <div class="bar"><i id="fifoBar"></i></div>
+    </div>
+    <div class="stat">
+      <div class="lbl">Mức tín hiệu Mic</div>
+      <div class="v"><span id="hwPeak">--</span> <span style="font-size:13px;color:var(--muted)">dBFS</span></div>
+      <div class="s">RMS: <span id="hwRms">--</span> dBFS</div>
+    </div>
+    <div class="stat">
+      <div class="lbl">Độ tin cậy UART / FIFO</div>
+      <div class="v" style="font-size:16px">
+        CRC: <span id="hwCrc" class="zero">0</span> ·
+        OVF: <span id="hwOvf" class="zero">0</span> ·
+        UND: <span id="hwUnd" class="zero">0</span>
+      </div>
+      <div class="s">Mục tiêu demo: 0 / 0 / 0</div>
+    </div>
+    <div class="stat">
+      <div class="lbl">Công tắc SW[15:0]</div>
+      <div class="v" style="font-size:15px" id="hwSwMode">Mode --</div>
+      <div class="s" id="hwSwDet">VAD: -- · Gain: -- · Thr: --</div>
+    </div>
+  </div>
+
+  <div class="hist">
+    <h2><span>Lịch sử hội thoại song ngữ</span><span id="histCnt" style="font-size:12px;color:var(--muted)">0 câu</span></h2>
+    <div id="histList" class="list"><div class="empty">Chưa có câu dịch nào.</div></div>
+  </div>
+</div>
+
+<script>
+const $ = id => document.getElementById(id);
+const THRESH = [150, 350, 700, 1400];
+const GAINS = ["×1", "×2", "×4", "×8"];
+const MODES = ["0 (VoiceBridge)", "1 (Echo)", "2 (Sin 440Hz)", "3 (VU Meter)", "4 (Mic→WAV)", "5 (WAV→Spk)", "6 (LCD)", "7 (Loop -12dB)"];
+let lastHistKey = "";
+
+function setErrCounter(el, val){
+  const n = Number(val || 0);
+  el.textContent = String(n);
+  el.className = n === 0 ? "zero" : "nonzero";
+}
+
+function renderHistory(items){
+  const key = items.map(x => x.id + ":" + (x.e2e_ms ?? "")).join(",");
+  if (key === lastHistKey) return;
+  lastHistKey = key;
+  $("histCnt").textContent = items.length + " câu";
+  const box = $("histList");
+  box.textContent = "";
+  if (!items.length){
+    const emp = document.createElement("div");
+    emp.className = "empty";
+    emp.textContent = "Chưa có câu dịch nào.";
+    box.appendChild(emp);
+    return;
+  }
+  for (const it of items){
+    const row = document.createElement("div"); row.className = "row";
+    const meta = document.createElement("div"); meta.className = "row-meta";
+    const t = document.createElement("span"); t.textContent = "#" + it.id + " · " + it.time;
+    const lg = document.createElement("span"); lg.className = "row-lang"; lg.textContent = it.lang || "Tiếng Việt";
+    const lat = document.createElement("span");
+    const e2e = it.e2e_ms != null ? " · E2E " + it.e2e_ms + " ms" : "";
+    lat.textContent = "AI " + it.stt_ms + " ms · TTS " + it.tts_ms + " ms" + e2e + " · " + it.dur_s + " s";
+    meta.append(t, lg, lat);
+    const vi = document.createElement("div"); vi.className = "row-vi"; vi.textContent = it.vi_raw || "";
+    const en = document.createElement("div"); en.className = "row-en"; en.textContent = it.en_text || "";
+    row.append(meta, vi, en);
+    box.appendChild(row);
+  }
+}
+
+async function poll(){
+  try {
+    const r = await fetch("/api/state", {cache:"no-store"});
+    if (!r.ok) return;
+    const d = await r.json();
+    const st = (d.state || "IDLE").toUpperCase();
+    $("statusPill").className = "pill st-" + (["IDLE","LISTEN","THINK","SPEAK","ERROR"].includes(st) ? st : "IDLE");
+    $("statusTxt").textContent = st;
+    $("engChip").textContent = "Engine: " + (d.engine || "--");
+
+    const hw = d.hw || {};
+    const conn = Boolean(hw.connected);
+    $("connChip").textContent = conn ? "FPGA: Online" : "FPGA: Chờ kết nối";
+    $("connChip").className = conn ? "chip ok" : "chip bad";
+
+    const free = Math.max(0, Math.min(32768, Number(hw.fifo_free ?? 32768)));
+    $("hwFifo").textContent = String(free);
+    $("fifoBar").style.width = ((free / 32768) * 100).toFixed(1) + "%";
+    $("hwPeak").textContent = hw.peak_db != null ? Number(hw.peak_db).toFixed(1) : "--";
+    $("hwRms").textContent = hw.rms_db != null ? Number(hw.rms_db).toFixed(1) : "--";
+    setErrCounter($("hwCrc"), hw.crc_err);
+    setErrCounter($("hwOvf"), hw.overflow);
+    setErrCounter($("hwUnd"), hw.underrun);
+
+    const sw = Number(hw.sw || 0);
+    const mode = (sw >> 12) & 0xF;
+    const ptt = (sw >> 4) & 1;
+    const gain = (sw >> 2) & 3;
+    const thr = sw & 3;
+    $("hwSwMode").textContent = conn ? ("Mode " + (MODES[mode] || mode)) : "Mode --";
+    $("hwSwDet").textContent = conn ? ((ptt ? "PTT (BTNC)" : "Auto VAD") + " · Gain " + GAINS[gain] + " · Thr " + THRESH[thr]) : "VAD: -- · Gain: -- · Thr: --";
+
+    const hist = d.history || [];
+    if (hist.length){
+      const top = hist[0];
+      $("heroLang").textContent = "Ngôn ngữ / Phương ngữ: " + (top.lang || "Tiếng Việt");
+      $("heroVi").textContent = top.vi_raw || "";
+      $("heroEn").textContent = top.en_text || "";
+      $("mStt").textContent = top.stt_ms;
+      $("mTts").textContent = top.tts_ms;
+      $("mE2e").textContent = top.e2e_ms != null ? top.e2e_ms : (hw.e2e_ms ?? "--");
+      $("mDur").textContent = top.dur_s;
+    } else {
+      $("heroLang").textContent = "Ngôn ngữ / Phương ngữ: --";
+      $("heroVi").textContent = "Hãy nói vào mic INMP441 trên board Basys 3…";
+      $("heroEn").textContent = "—";
+      $("mStt").textContent = "--"; $("mTts").textContent = "--";
+      $("mE2e").textContent = hw.e2e_ms ?? "--"; $("mDur").textContent = "--";
+    }
+    renderHistory(hist);
+  } catch (e) {}
+}
+
+$("clrBtn").addEventListener("click", async () => {
+  await fetch("/api/clear", {method:"POST"});
+  lastHistKey = "__force__";
+  poll();
+});
+poll();
+setInterval(poll, 250);
+</script>
+</body>
+</html>

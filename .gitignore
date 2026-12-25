@@ -1,0 +1,15 @@
+.env
+build/
+__pycache__/
+*.pyc
+*.wav
+*.log
+*.jou
+*.str
+.Xil/
+xsim.dir/
+*.pb
+*.wdb
+*.dmp
+clockInfo.txt
+dfx_runtime.txt
