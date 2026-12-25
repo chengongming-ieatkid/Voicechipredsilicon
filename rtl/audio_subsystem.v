@@ -6,7 +6,8 @@
 //            - energy_vad (SW[1:0] nguong, SW[4]+BTNC) + mic_ring_uplink (16 KB)
 //            - sine_gen (440 Hz Mode 2 & CTRL BEEP) + pcm_fifo (32 KB) + spk_player
 //            - Am luong loa vol_atten (0..5) dieu khien bang BTNU / BTND.
-// Tham so : MIC_SLOT, I2S_DELAY, HALF_BCLK_DIV, FIFO_AW.
+// Tham so : MIC_SLOT, I2S_DELAY, HALF_BCLK_DIV, FIFO_AW,
+//           VAD_V2 (0 = mach goc; 1 = loc thong cao + adaptive_vad + nghi sau loa).
 // Cong    : Xem khai bao ben duoi (dong bo 1 mien clock 100 MHz).
 // ============================================================================
 `timescale 1ns/1ps
@@ -15,7 +16,8 @@ module audio_subsystem #(
     parameter integer MIC_SLOT      = 0,
     parameter integer I2S_DELAY     = 1,
     parameter integer HALF_BCLK_DIV = 49,
-    parameter integer FIFO_AW       = 15
+    parameter integer FIFO_AW       = 15,
+    parameter integer VAD_V2        = 0
 ) (
     input  wire        clk,
     input  wire        rst,
@@ -87,8 +89,22 @@ module audio_subsystem #(
         .clk(clk), .rst(rst), .in_valid(mic_raw_v), .x_in(mic_raw24),
         .y_out(mic_dc16), .out_valid(mic_dc_v)
     );
+    // VAD_V2: loc thong cao ~80 Hz x2 truoc khi khuech dai de bot u dien
+    wire signed [15:0] mic_flt16;
+    wire               mic_flt_v;
+    generate
+        if (VAD_V2 != 0) begin : g_hp
+            hp_filter #(.SHIFT(5)) u_hp_audio (
+                .clk(clk), .rst(rst), .in_valid(mic_dc_v), .x_in(mic_dc16),
+                .y_out(mic_flt16), .out_valid(mic_flt_v)
+            );
+        end else begin : g_no_hp
+            assign mic_flt16 = mic_dc16;
+            assign mic_flt_v = mic_dc_v;
+        end
+    endgenerate
     gain_sat u_gain (
-        .clk(clk), .rst(rst), .in_valid(mic_dc_v), .din(mic_dc16),
+        .clk(clk), .rst(rst), .in_valid(mic_flt_v), .din(mic_flt16),
         .shift(sw_s[3:2]), .dout(mic_pcm), .out_valid(mic_v)
     );
     vu_meter #(.WIN_SAMPLES(160)) u_vu (
@@ -116,23 +132,62 @@ module audio_subsystem #(
     wire frame_done, vad_active_u, ring_ovf;
     wire vad_en = (mode == 4'd0) && ((sys_state == 8'd0) || (sys_state == 8'd1))
                   && !spk_playing && !beep_active;
-    energy_vad #(
-        .THRESH0(16'd150), .THRESH1(16'd350),
-        .THRESH2(16'd700), .THRESH3(16'd1400),
-        .START_CONSEC(2),  .SILENCE_FRAMES(50)
-    ) u_vad (
-        .clk(clk), .rst(rst), .enable(vad_en),
-        .frame_valid(frame_done), .frame_energy(vu_avg_energy),
-        .thresh_sel(sw_s[1:0]), .ptt_mode(sw_s[4]), .btnC_db(btnC_db),
-        .speech_active(vad_active_u),
-        .speech_start_pulse(ev_speech_start),
-        .speech_end_pulse(ev_speech_end)
-    );
+    wire [15:0] ring_pcm;
+    generate
+        if (VAD_V2 != 0) begin : g_vad2
+            // Nghi 30 khung (300 ms) sau khi loa ngung; trong luc do ghi im lang
+            // vao vong dem de pre-roll cua cau sau khong dinh tieng loa.
+            reg [4:0] guard_cnt;
+            wire spk_busy = spk_playing || beep_active;
+            wire guard    = spk_busy || (guard_cnt != 5'd0);
+            always @(posedge clk) begin
+                if (rst)                                    guard_cnt <= 5'd0;
+                else if (spk_busy)                          guard_cnt <= 5'd30;
+                else if (frame_done && guard_cnt != 5'd0)   guard_cnt <= guard_cnt - 5'd1;
+            end
+            assign ring_pcm = guard ? 16'd0 : mic_pcm;
+
+            wire signed [15:0] vad_pcm;
+            wire        vad_v;
+            wire [15:0] vad_energy, vad_leds_u, nf_u;
+            hp_filter #(.SHIFT(4)) u_hp_vad (
+                .clk(clk), .rst(rst), .in_valid(mic_v), .x_in(mic_pcm),
+                .y_out(vad_pcm), .out_valid(vad_v)
+            );
+            vu_meter #(.WIN_SAMPLES(160)) u_vu_vad (
+                .clk(clk), .rst(rst), .in_valid(vad_v), .pcm_in(vad_pcm),
+                .avg_energy(vad_energy), .vu_leds(vad_leds_u)
+            );
+            adaptive_vad u_vad (
+                .clk(clk), .rst(rst), .enable(vad_en && !guard), .track(!guard),
+                .frame_valid(frame_done), .frame_energy(vad_energy),
+                .thresh_sel(sw_s[1:0]), .gain_shift(sw_s[3:2]),
+                .ptt_mode(sw_s[4]), .btnC_db(btnC_db),
+                .speech_active(vad_active_u),
+                .speech_start_pulse(ev_speech_start),
+                .speech_end_pulse(ev_speech_end), .noise_floor(nf_u)
+            );
+        end else begin : g_vad1
+            assign ring_pcm = mic_pcm;
+            energy_vad #(
+                .THRESH0(16'd150), .THRESH1(16'd350),
+                .THRESH2(16'd700), .THRESH3(16'd1400),
+                .START_CONSEC(2),  .SILENCE_FRAMES(50)
+            ) u_vad (
+                .clk(clk), .rst(rst), .enable(vad_en),
+                .frame_valid(frame_done), .frame_energy(vu_avg_energy),
+                .thresh_sel(sw_s[1:0]), .ptt_mode(sw_s[4]), .btnC_db(btnC_db),
+                .speech_active(vad_active_u),
+                .speech_start_pulse(ev_speech_start),
+                .speech_end_pulse(ev_speech_end)
+            );
+        end
+    endgenerate
 
     mic_ring_uplink #(.NUM_SLOTS(50), .PRE_ROLL(30)) u_ring (
         .clk(clk), .rst(rst),
         .mode_cont(mode == 4'd4), .mode_vad(mode == 4'd0),
-        .mic_valid(mic_v), .mic_pcm(mic_pcm),
+        .mic_valid(mic_v), .mic_pcm(ring_pcm),
         .speech_start(ev_speech_start), .speech_end(ev_speech_end),
         .frame_done(frame_done), .pkt_ready(aup_ready), .pkt_ack(aup_ack),
         .rd_addr(aup_rd_addr), .rd_data(aup_rd_data), .ovf_pulse(ring_ovf)

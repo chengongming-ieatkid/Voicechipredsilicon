@@ -5,7 +5,8 @@
 //            1 UART echo 1 MB, 2 sin 440 Hz, 3 VU meter, 4 mic->UART WAV,
 //            5 UART->loa credit, 6 LCD1602, 7 mic->loa truc tiep -12 dB.
 // Tham so : CLK_FREQ, CLKS_PER_BIT (50=2M), LCD_ADDR (7'h27), MIC_SLOT (0),
-//           I2S_DELAY (1), HALF_BCLK_DIV (49), FIFO_AW (15 = 32 KB).
+//           I2S_DELAY (1), HALF_BCLK_DIV (49), FIFO_AW (15 = 32 KB),
+//           VAD_V2 (0 = mach goc, 1 = ban test: loc on + VAD tu bam nen).
 // ============================================================================
 `timescale 1ns/1ps
 
@@ -19,7 +20,8 @@ module top #(
     parameter integer MIC_SLOT             = 0,
     parameter integer I2S_DELAY            = 1,
     parameter integer HALF_BCLK_DIV        = 49,
-    parameter integer FIFO_AW              = 15
+    parameter integer FIFO_AW              = 15,
+    parameter integer VAD_V2               = 0
 ) (
     input  wire        clk,
     input  wire [15:0] sw,
@@ -77,7 +79,7 @@ module top #(
 
     audio_subsystem #(
         .MIC_SLOT(MIC_SLOT), .I2S_DELAY(I2S_DELAY),
-        .HALF_BCLK_DIV(HALF_BCLK_DIV), .FIFO_AW(FIFO_AW)
+        .HALF_BCLK_DIV(HALF_BCLK_DIV), .FIFO_AW(FIFO_AW), .VAD_V2(VAD_V2)
     ) u_audio (
         .clk(clk), .rst(rst), .mode(mode), .sys_state(sys_state),
         .sw_s(sw_s), .btnC_db(btnC_db), .btnU_rise(btnU_rise), .btnD_rise(btnD_rise),
