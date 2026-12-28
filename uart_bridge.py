@@ -106,16 +106,13 @@ class VoiceBridgeHost:
                         self._last_st_push = now
                         self.tel.send({k: st[k] for k in ("fifo_free", "sw", "crc_err", "overflow", "underrun")})
             elif ftype == TYPE_AUDIO_UP and len(payload) >= 2:
-                flags = payload[0]
-                pcm = payload[1:]
+                flags, pcm = payload[0], payload[1:]
                 if flags & 0x02:  # Bit 1 = khung dau cau
                     self.ai.start()
                     self.utt_pcm = bytearray(pcm)
-                    self.utt_frames = 1
-                    self.utt_drops = 0
+                    self.utt_frames, self.utt_drops = 1, 0
                     self.last_aup_seq = seq
-                    self.to0 = self.parser.timeouts
-                    self.crc0 = self.parser.crc_errors
+                    self.to0, self.crc0 = self.parser.timeouts, self.parser.crc_errors
                 else:
                     if self.last_aup_seq is not None:
                         diff = (seq - self.last_aup_seq) & 0xFF
@@ -190,8 +187,7 @@ class VoiceBridgeHost:
 
     def handle_utterance(self) -> None:
         pcm_in = bytes(self.utt_pcm)
-        frames = self.utt_frames
-        drops = self.utt_drops
+        frames, drops = self.utt_frames, self.utt_drops
         d_to = self.parser.timeouts - self.to0
         d_crc = self.parser.crc_errors - self.crc0
         self.utt_pcm.clear()
@@ -253,7 +249,11 @@ class VoiceBridgeHost:
         self.tel.send({"state": "SPEAK", "utterance": {
             "lang": lang, "vi_raw": vi_text, "en_text": en_text, "dur_s": len(pcm_in) / 32000.0,
             **{k: float(data.get(k, 0.0)) for k in ("stt_ms", "tts_ms", "total_ms")}}})
-        self.stream_tts_audio(tts_pcm)
+        if tts_pcm:
+            self.stream_tts_audio(tts_pcm)
+        else:
+            print("[WARN] Khong co tieng de phat, chi hien chu tren LCD.")
+            self._on_event(0x05)  # Ve IDLE nhu khi phat xong
 
     def run_forever(self) -> None:
         self.send_ctrl(CMD_LCD_CLEAR, 0)

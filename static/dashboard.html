@@ -81,7 +81,7 @@
     </div>
     <div class="lbl">Câu gốc (Bắc · Trung · Nam · Dân tộc)</div>
     <div id="heroVi" class="vi-box">Hãy nói vào mic INMP441 trên board Basys 3…</div>
-    <div class="lbl">Bản dịch tiếng Anh</div>
+    <div class="lbl" id="heroOutLbl">Bản dịch</div>
     <div id="heroEn" class="en-box">—</div>
   </div>
 
@@ -199,6 +199,7 @@ async function poll(){
       $("heroLang").textContent = "Ngôn ngữ / Phương ngữ: " + (top.lang || "Tiếng Việt");
       $("heroVi").textContent = top.vi_raw || "";
       $("heroEn").textContent = top.en_text || "";
+      $("heroOutLbl").textContent = (top.lang || "").endsWith("→ Việt") ? "Bản dịch tiếng Việt" : "Bản dịch tiếng Anh";
       $("mStt").textContent = top.stt_ms;
       $("mTts").textContent = top.tts_ms;
       $("mE2e").textContent = top.e2e_ms != null ? top.e2e_ms : (hw.e2e_ms ?? "--");

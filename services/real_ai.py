@@ -1,11 +1,8 @@
-"""Dich vu AI that (Viet -> Anh + TTS doc tieng Anh) da toi uu do tre thap.
+"""Dich vu AI that: Viet <-> Anh tu nhan biet chieu, toi uu do tre thap.
 
-Toi uu:
-  1) Goi truc tiep REST bang requests.Session (HTTP keep-alive):
-     - Mac dinh: generateContent voi gemini-2.5-flash (thinkingBudget=0, ~1.0 s).
-     - Ho tro Interactions API (/v1beta/interactions) voi GEMINI_API_MODE=interactions
-       (tu dong fallback sang gemini-2.5-flash neu model 503 qua tai).
-  2) Giu 1 tien trinh Windows SAPI5 (System.Speech) chay nong san -> ~20-40 ms/cau.
+1) Goi thang REST Gemini, giu ket noi mo; GEMINI_API_MODE=interactions dung Interactions API
+   (tu fallback sang gemini-2.5-flash neu model qua tai).
+2) Giong Anh: Windows SAPI5 chay nong san (~20-40 ms/cau); giong Viet: services/vi_tts.py.
 KHONG dat API key trong ma nguon; doc tu bien moi truong hoac file .env cuc bo.
 """
 from __future__ import annotations
@@ -17,25 +14,12 @@ import numpy as np
 import requests
 
 from services.mac_tts import MacSayTTS
-from services.vi_tts import tts_vi_pcm
+from services.prompt import TWO_WAY_PROMPT as _PROMPT
+from services.two_way import is_to_vi, label, untranslated
+from services.vi_tts import keep_warm, tts_vi_pcm
 
 SAMPLE_RATE = 16000
 API_BASE = "https://generativelanguage.googleapis.com/v1beta"
-_PROMPT = (
-    "You are a strict two-way speech translator (Vietnamese <-> English; also recognize "
-    "Vietnamese regional dialects Northern/Central/Southern and ethnic languages like Hmong, "
-    "Khmer, Thai, Tay, Nung, Ede, Cham, Muong; translate any non-Vietnamese language into Vietnamese).\n"
-    "Rules:\n"
-    "1. Transcribe the spoken audio verbatim into \"source_text\".\n"
-    "2. Translate \"source_text\" into the OTHER language and put the translation into \"translated_text\":\n"
-    "   - Spoken Vietnamese (any dialect) or VN ethnic language -> \"translated_text\" MUST be natural English, \"target_lang\": \"en\", \"lang\": e.g. \"Tiếng Việt (Bắc) → Anh\", \"Tiếng Việt (Trung) → Anh\", \"Tiếng Việt (Nam) → Anh\", \"Tiếng Việt → Anh\".\n"
-    "   - Spoken English or any other foreign language -> \"translated_text\" MUST be natural Vietnamese with full diacritics (NEVER repeat English), \"target_lang\": \"vi\", \"lang\": e.g. \"Tiếng Anh → Việt\".\n"
-    "3. If audio is silence, noise, clicks, or unintelligible, return {\"source_text\":\"\",\"translated_text\":\"\",\"lang\":\"\",\"target_lang\":\"en\"}.\n"
-    "Examples:\n"
-    "- Audio says 'Xin chào' -> {\"source_text\":\"Xin chào\",\"translated_text\":\"Hello\",\"lang\":\"Tiếng Việt → Anh\",\"target_lang\":\"en\"}\n"
-    "- Audio says 'How are you?' -> {\"source_text\":\"How are you?\",\"translated_text\":\"Bạn khỏe không?\",\"lang\":\"Tiếng Anh → Việt\",\"target_lang\":\"vi\"}\n"
-    "Return ONLY valid JSON."
-)
 
 _WARM_SAPI_SCRIPT = r"""
 Add-Type -AssemblyName System.Speech
@@ -155,10 +139,19 @@ def _parse_json_reply(raw_text: str) -> Tuple[str, str, str]:
     obj = json.loads(m.group(0) if m else txt)
     src = str(obj.get("source_text", obj.get("vi", ""))).strip()
     dst = str(obj.get("translated_text", obj.get("en", ""))).strip()
-    lang = str(obj.get("lang", "")).strip() or ("Tiếng Việt" if src else "")
-    if str(obj.get("target_lang", "")).strip().lower() == "vi" and "việt" not in lang.lower() and "viet" not in lang.lower():
-        lang = f"{lang} → Việt" if lang else "Tiếng Anh → Việt"
-    return src, dst, lang
+    return src, dst, label(str(obj.get("lang", "")), str(obj.get("target_lang", "")), bool(src))
+
+
+def _translate_text(text: str, to_vi: bool) -> str:
+    """Goi lai bang chu khi Gemini quen dich (chi ton them thoi gian o cau bi loi)."""
+    model = os.getenv("GEMINI_MODEL", "gemini-2.5-flash").strip()
+    body = {"contents": [{"parts": [{"text": f"Translate into natural {'Vietnamese' if to_vi else 'English'}. "
+                                             f"Return only the translation.\n\n{text}"}]}],
+            "generationConfig": {"temperature": 0.0, "thinkingConfig": {"thinkingBudget": 0}}}
+    r = _http.post(f"{API_BASE}/models/{model}:generateContent", json=body, timeout=8.0,
+                   headers={"x-goog-api-key": os.getenv("GEMINI_API_KEY", "").strip()})
+    r.raise_for_status()
+    return "".join(p.get("text", "") for p in r.json()["candidates"][0]["content"]["parts"]).strip()
 
 
 def _call_generate_content(api_key: str, model: str, wav_b64: str) -> Tuple[str, str, str]:
@@ -245,6 +238,7 @@ def warm_up_loop(period_s: float = 45.0) -> None:
         print(f"[WARM] Khong bat duoc giong doc: {type(exc).__name__}: {exc}")
     model = os.getenv("GEMINI_MODEL", "gemini-2.5-flash").strip()
     first = True
+    tts_vi_pcm("Sẵn sàng")
     while True:
         try:  # Chi hoi thong tin model, khong sinh noi dung
             r = _http.get(f"{API_BASE}/models/{model}", timeout=10.0,
@@ -254,6 +248,7 @@ def warm_up_loop(period_s: float = 45.0) -> None:
             first = False
         except requests.RequestException as exc:
             print(f"[WARM] Chua noi duoc Gemini: {type(exc).__name__}")
+        keep_warm()
         time.sleep(period_s)
 
 
@@ -268,9 +263,14 @@ def process_utterance_real(pcm_bytes: bytes, sr: int = SAMPLE_RATE) -> dict:
             "pcm_b64": "", "stt_ms": 0.0, "mt_ms": 0.0, "tts_ms": 0.0, "total_ms": 0.0,
         }
     vi_raw, out_raw, lang = gemini_stt_translate(norm_pcm, sr)
+    to_vi = is_to_vi(lang)
+    if untranslated(vi_raw, out_raw):
+        print(f"[AI] Gemini chua dich, goi lai: {vi_raw}")
+        try:
+            out_raw = _translate_text(vi_raw, to_vi) or out_raw
+        except (requests.RequestException, KeyError, IndexError) as exc:
+            print(f"[AI] Goi lai loi: {type(exc).__name__}")
     t1 = time.perf_counter()
-    lg = lang.lower()
-    to_vi = ("→ việt" in lg) or ("-> việt" in lg) or ("→ viet" in lg) or ("-> viet" in lg)
     if not out_raw.strip():
         tts_pcm = b""
     elif to_vi:

@@ -34,14 +34,28 @@ def _split_chunks(text: str, limit: int = 180) -> list[str]:
 
 
 def _fetch_mp3(chunk: str) -> bytes:
-    r = _sess.get(
-        _TTS_URL,
-        params={"ie": "UTF-8", "q": chunk, "tl": "vi", "client": "tw-ob"},
-        headers=_HEADERS,
-        timeout=8.0,
-    )
-    r.raise_for_status()
-    return r.content
+    for attempt in (1, 2):  # Mang chap chon: thu lai 1 lan
+        try:
+            r = _sess.get(
+                _TTS_URL,
+                params={"ie": "UTF-8", "q": chunk, "tl": "vi", "client": "tw-ob"},
+                headers=_HEADERS,
+                timeout=4.0,
+            )
+            r.raise_for_status()
+            return r.content
+        except requests.RequestException:
+            if attempt == 2:
+                raise
+    return b""
+
+
+def keep_warm() -> None:
+    """Giu ket noi toi Google mo giua hai cau."""
+    try:
+        _sess.get("https://translate.google.com/generate_204", headers=_HEADERS, timeout=4.0)
+    except requests.RequestException:
+        pass
 
 
 def _decode_mp3_to_pcm16(mp3_bytes: bytes, sr: int = SAMPLE_RATE) -> np.ndarray:
@@ -59,7 +73,7 @@ def _decode_mp3_to_pcm16(mp3_bytes: bytes, sr: int = SAMPLE_RATE) -> np.ndarray:
 
 
 def tts_vi_pcm(vi_text: str, sr: int = SAMPLE_RATE) -> bytes:
-    """Doc cau tieng Viet -> PCM 16 kHz mono int16 LE (fallback im lang neu mat mang)."""
+    """Doc cau tieng Viet -> PCM 16 kHz mono int16 LE (rong neu khong tao duoc giong)."""
     parts = _split_chunks(vi_text)
     if not parts:
         return bytes(sr // 5 * 2)
@@ -67,8 +81,8 @@ def tts_vi_pcm(vi_text: str, sr: int = SAMPLE_RATE) -> bytes:
         waves = [_decode_mp3_to_pcm16(_fetch_mp3(p), sr) for p in parts]
         arr = np.concatenate(waves).astype(np.float64)
     except Exception as exc:
-        print(f"[VI_TTS] Loi tao giong tieng Viet: {type(exc).__name__}: {exc}")
-        return bytes(sr // 5 * 2)
+        print(f"[VI_TTS] Loi tao giong tieng Viet: {type(exc).__name__}")
+        return b""
     if arr.size == 0:
         return bytes(sr // 5 * 2)
     peak = float(np.max(np.abs(arr)))
