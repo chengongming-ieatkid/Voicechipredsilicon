@@ -79,9 +79,9 @@
         <span class="mchip">Audio: <b id="mDur">--</b> s</span>
       </div>
     </div>
-    <div class="lbl">Câu gốc</div>
+    <div class="lbl">Câu gốc (Bắc · Trung · Nam · Dân tộc)</div>
     <div id="heroVi" class="vi-box">Hãy nói vào mic INMP441 trên board Basys 3…</div>
-    <div class="lbl" id="heroOutLbl">Bản dịch</div>
+    <div class="lbl">Bản dịch tiếng Anh</div>
     <div id="heroEn" class="en-box">—</div>
   </div>
 
@@ -154,8 +154,8 @@ function renderHistory(items){
     const e2e = it.e2e_ms != null ? " · E2E " + it.e2e_ms + " ms" : "";
     lat.textContent = "AI " + it.stt_ms + " ms · TTS " + it.tts_ms + " ms" + e2e + " · " + it.dur_s + " s";
     meta.append(t, lg, lat);
-    const vi = document.createElement("div"); vi.className = "row-vi"; vi.textContent = it.src_text || "";
-    const en = document.createElement("div"); en.className = "row-en"; en.textContent = it.out_text || "";
+    const vi = document.createElement("div"); vi.className = "row-vi"; vi.textContent = it.vi_raw || "";
+    const en = document.createElement("div"); en.className = "row-en"; en.textContent = it.en_text || "";
     row.append(meta, vi, en);
     box.appendChild(row);
   }
@@ -190,17 +190,15 @@ async function poll(){
     const ptt = (sw >> 4) & 1;
     const gain = (sw >> 2) & 3;
     const thr = sw & 3;
-    const dir = (sw & 64) ? "Anh → Việt" : (sw & 32) ? "Việt ⇄ Anh (tự nhận biết)" : "Việt → Anh";
     $("hwSwMode").textContent = conn ? ("Mode " + (MODES[mode] || mode)) : "Mode --";
-    $("hwSwDet").textContent = conn ? (dir + " · " + (ptt ? "PTT (BTNC)" : "Auto VAD") + " · Gain " + GAINS[gain] + " · Thr " + THRESH[thr]) : "VAD: -- · Gain: -- · Thr: --";
+    $("hwSwDet").textContent = conn ? ((ptt ? "PTT (BTNC)" : "Auto VAD") + " · Gain " + GAINS[gain] + " · Thr " + THRESH[thr]) : "VAD: -- · Gain: -- · Thr: --";
 
     const hist = d.history || [];
     if (hist.length){
       const top = hist[0];
       $("heroLang").textContent = "Ngôn ngữ / Phương ngữ: " + (top.lang || "Tiếng Việt");
-      $("heroVi").textContent = top.src_text || "";
-      $("heroEn").textContent = top.out_text || "";
-      $("heroOutLbl").textContent = top.out_lang === "vi" ? "Bản dịch tiếng Việt" : "Bản dịch tiếng Anh";
+      $("heroVi").textContent = top.vi_raw || "";
+      $("heroEn").textContent = top.en_text || "";
       $("mStt").textContent = top.stt_ms;
       $("mTts").textContent = top.tts_ms;
       $("mE2e").textContent = top.e2e_ms != null ? top.e2e_ms : (hw.e2e_ms ?? "--");

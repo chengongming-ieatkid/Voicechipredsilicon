@@ -1,6 +1,6 @@
 # VoiceBridge — Chip Challenge 2026 (Stage 1)
 
-Real-time **Vietnamese ⇄ English** voice translator built on a **Digilent Basys 3 FPGA** (`XC7A35T-1CPG236C` @ 100 MHz, **100% pure Verilog-2001 RTL — zero Vivado IP, zero soft CPU**) paired with a local Windows Python FastAPI backend (**Gemini 2.5 Flash** STT+Translation with 3-region Vietnamese dialect & ethnic-language support + warm **Windows SAPI5** English TTS + **Live Demo Dashboard**).
+Real-time **Vietnamese → English** voice translator built on a **Digilent Basys 3 FPGA** (`XC7A35T-1CPG236C` @ 100 MHz, **100% pure Verilog-2001 RTL — zero Vivado IP, zero soft CPU**) paired with a local Windows Python FastAPI backend (**Gemini 2.5 Flash** STT+Translation with 3-region Vietnamese dialect & ethnic-language support + warm **Windows SAPI5** English TTS + **Live Demo Dashboard**).
 
 > **For AI Agents (Claude / Copilot / Antigravity) taking over this repository:**
 > Read this `README.md` for architecture, pinout, protocol, and hard constraints, then read [`HANDOFF.md`](HANDOFF.md) for current live status, verified measurements, solved pitfalls, and the prioritized Next Steps list.
@@ -84,8 +84,7 @@ All I/O pins use **`IOSTANDARD LVCMOS33`** (3.3 V). Set jumper **`JP1 = JTAG`** 
 | Switches | Function | Values |
 | :--- | :--- | :--- |
 | **`SW[15:12]`** | Operating Mode | `0` VoiceBridge full · `1` UART echo · `2` Sin 440 Hz · `3` VU meter · `4` Mic→UART WAV · `5` UART→Speaker · `6` LCD test · `7` Mic→Speaker (-12 dB) |
-| **`SW[11:7]`** | Reserved / Unused | Keep DOWN (`0`) |
-| **`SW[6:5]`** | Translation direction (read by the PC from `STATUS`, no reflash needed) | `00` Vietnamese → English · `01` (SW5 up) auto-detect both ways · `1x` (SW6 up) English → Vietnamese |
+| **`SW[11:5]`** | Reserved / Unused | Keep DOWN (`0`) |
 | **`SW[4]`** | VAD / PTT Select | **`0` (DOWN) = Auto Energy VAD** (hands-free) · `1` (UP) = Bypass VAD, hold `BTNC` to speak |
 | **`SW[3:2]`** | Mic Gain (saturated left shift) | `00` ×1 · `01` ×2 · `10` ×4 · `11` ×8 |
 | **`SW[1:0]`** | Energy VAD Threshold (`avg \|x\|` / 10 ms) | `00` 150 · `01` 350 · `10` 700 · `11` 1400 |
@@ -164,12 +163,6 @@ Set `MOCK_AI=1` in `.env` for 100% offline mock testing without internet.
 python -c "import serial.tools.list_ports as lp; print('\n'.join(f'{p.device} | {p.description}' for p in lp.comports()))"
 ```
 Look for `USB Serial Port (COMxx)` (e.g., `COM16` or `COM18`).
-
-### 3b) Vietnamese voice (needed only for English → Vietnamese)
-Windows: *Settings → Time & language → Speech → Add voices → Vietnamese*, then check both voices:
-```powershell
-python tools/check_voice.py
-```
 
 ### 4) Run the system (2 parallel VS Code PowerShell terminals)
 - **Terminal 1 (keep running):**

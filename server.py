@@ -36,7 +36,6 @@ def load_dotenv(path: str) -> None:
 
 load_dotenv(os.path.join(ROOT_DIR, ".env"))
 
-from services import directions
 from services.dashboard_state import DashboardStore
 from services.mock_ai import process_utterance as process_mock
 from services.real_ai import process_utterance_real, warm_up_loop
@@ -100,22 +99,19 @@ def api_clear() -> dict:
 
 
 @app.post("/translate")
-async def translate(request: Request, history: int = 1, direction: str = directions.VI2EN) -> dict:
+async def translate(request: Request, history: int = 1) -> dict:
     pcm_bytes = await request.body()
     if len(pcm_bytes) < 2:
         raise HTTPException(status_code=400, detail="PCM body rong hoac qua ngan")
-    if direction not in directions.ALL:
-        raise HTTPException(status_code=400, detail=f"direction phai la mot trong {directions.ALL}")
     try:
         # Chay tren luong rieng: goi Gemini khong lam dung dashboard va ban dich som khac
         engine = process_mock if use_mock_mode() else process_utterance_real
-        result = await run_in_threadpool(engine, pcm_bytes, 16000, direction)
-        if history and result.get("out_text"):
+        result = await run_in_threadpool(engine, pcm_bytes, 16000)
+        if history and result.get("en_text") != "(no speech)":
             store.add_utterance(
                 lang=str(result.get("lang") or "Tiếng Việt"),
-                src_text=str(result.get("src_text", "")),
-                out_text=str(result.get("out_text", "")),
-                out_lang=str(result.get("out_lang", "en")),
+                vi_raw=str(result.get("vi_raw") or result.get("vi_text", "")),
+                en_text=str(result.get("en_text", "")),
                 stt_ms=float(result.get("stt_ms", 0.0)),
                 tts_ms=float(result.get("tts_ms", 0.0)),
                 total_ms=float(result.get("total_ms", 0.0)),
@@ -135,7 +131,7 @@ def build_argparser() -> argparse.ArgumentParser:
 def main() -> int:
     args = build_argparser().parse_args()
     mode_str = "MOCK_AI (offline)" if use_mock_mode() else (
-        f"REAL AI ({os.getenv('GEMINI_MODEL', 'gemini-2.5-flash')} + giong doc may tinh)"
+        f"REAL AI ({os.getenv('GEMINI_MODEL', 'gemini-2.5-flash')} + Windows SAPI5 TTS)"
     )
     print(f"Live Dashboard: http://127.0.0.1:{args.port} | Che do: {mode_str}")
     if not use_mock_mode():

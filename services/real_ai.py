@@ -1,25 +1,22 @@
-"""Dich vu AI that (Viet <-> Anh + TTS doc ban dich) da toi uu do tre thap.
+"""Dich vu AI that (Viet -> Anh + TTS doc tieng Anh) da toi uu do tre thap.
 
 Toi uu:
   1) Goi truc tiep REST bang requests.Session (HTTP keep-alive):
      - Mac dinh: generateContent voi gemini-2.5-flash (thinkingBudget=0, ~1.0 s).
      - Ho tro Interactions API (/v1beta/interactions) voi GEMINI_API_MODE=interactions
        (tu dong fallback sang gemini-2.5-flash neu model 503 qua tai).
-  2) Giu 1 tien trinh giong doc Windows chay nong san (services/win_tts.py).
+  2) Giu 1 tien trinh Windows SAPI5 (System.Speech) chay nong san -> ~20-40 ms/cau.
 KHONG dat API key trong ma nguon; doc tu bien moi truong hoac file .env cuc bo.
 """
 from __future__ import annotations
 
-import base64, io, json, os, re, sys, tempfile, time, unicodedata, wave
-from typing import Tuple
+import atexit, base64, io, json, os, re, subprocess, sys, tempfile, threading, time, unicodedata, wave
+from typing import Optional, Tuple
 
 import numpy as np
 import requests
-from scipy.signal import resample_poly
 
-from services import directions
 from services.mac_tts import MacSayTTS
-from services.win_tts import WarmWindowsTTS
 
 SAMPLE_RATE = 16000
 API_BASE = "https://generativelanguage.googleapis.com/v1beta"
@@ -40,9 +37,84 @@ _PROMPT = (
     "Return ONLY valid JSON: {\"vi\": \"...\", \"en\": \"...\", \"lang\": \"...\"}."
 )
 
-_PROMPTS = {directions.VI2EN: _PROMPT, directions.EN2VI: directions.PROMPT_EN2VI,
-            directions.AUTO: directions.PROMPT_AUTO}
-_tts_worker = MacSayTTS() if sys.platform == "darwin" else WarmWindowsTTS()
+_WARM_SAPI_SCRIPT = r"""
+Add-Type -AssemblyName System.Speech
+$s = New-Object System.Speech.Synthesis.SpeechSynthesizer
+$en = $s.GetInstalledVoices() | Where-Object { $_.VoiceInfo.Culture.Name -like 'en-*' } | Select-Object -First 1
+if ($en) { $s.SelectVoice($en.VoiceInfo.Name) }
+$s.Rate = 0
+$fmt = New-Object System.Speech.AudioFormat.SpeechAudioFormatInfo(
+    16000,
+    [System.Speech.AudioFormat.AudioBitsPerSample]::Sixteen,
+    [System.Speech.AudioFormat.AudioChannel]::Mono
+)
+[Console]::Out.WriteLine("READY")
+[Console]::Out.Flush()
+while ($true) {
+    $line = [Console]::In.ReadLine()
+    if ($null -eq $line -or $line -eq "__EXIT__") { break }
+    try {
+        $req = $line | ConvertFrom-Json
+        $s.SetOutputToWaveFile($req.wav, $fmt)
+        $s.Speak([string]$req.text)
+        $s.SetOutputToNull()
+        [Console]::Out.WriteLine("OK")
+    } catch {
+        [Console]::Out.WriteLine("ERR:" + $_.Exception.Message)
+    }
+    [Console]::Out.Flush()
+}
+$s.Dispose()
+"""
+
+
+class _WarmSapiTTS:
+    """Giu 1 tien trinh PowerShell/SAPI5 chay nong de tranh tre khoi dong .NET."""
+
+    def __init__(self) -> None:
+        self._lock = threading.Lock()
+        self._proc: Optional[subprocess.Popen] = None
+        atexit.register(self.close)
+
+    def _ensure_started(self) -> None:
+        if self._proc is not None and self._proc.poll() is None:
+            return
+        self._proc = subprocess.Popen(
+            ["powershell", "-NoProfile", "-Command", _WARM_SAPI_SCRIPT],
+            stdin=subprocess.PIPE, stdout=subprocess.PIPE, stderr=subprocess.PIPE,
+            text=True, encoding="utf-8", bufsize=1,
+        )
+        assert self._proc.stdout is not None
+        ready = self._proc.stdout.readline().strip()
+        if ready != "READY":
+            err = self._proc.stderr.read() if self._proc.stderr else ""
+            self.close()
+            raise RuntimeError(f"Khong khoi dong duoc SAPI5 worker: {ready} {err}")
+
+    def synth_wav(self, text: str, wav_path: str) -> None:
+        with self._lock:
+            self._ensure_started()
+            assert self._proc is not None and self._proc.stdin and self._proc.stdout
+            self._proc.stdin.write(json.dumps({"text": text, "wav": wav_path}, ensure_ascii=True) + "\n")
+            self._proc.stdin.flush()
+            reply = self._proc.stdout.readline().strip()
+            if reply != "OK":
+                self.close()
+                raise RuntimeError(f"SAPI5 worker loi: {reply}")
+
+    def close(self) -> None:
+        if self._proc is not None:
+            try:
+                if self._proc.stdin and self._proc.poll() is None:
+                    self._proc.stdin.write("__EXIT__\n")
+                    self._proc.stdin.flush()
+                self._proc.wait(timeout=2)
+            except Exception:
+                self._proc.kill()
+            self._proc = None
+
+
+_sapi_worker = MacSayTTS() if sys.platform == "darwin" else _WarmSapiTTS()
 _http = requests.Session()
 
 
@@ -79,7 +151,7 @@ def pcm16_to_wav_bytes(pcm_bytes: bytes, sr: int = SAMPLE_RATE) -> bytes:
     return buf.getvalue()
 
 
-def _parse_json_reply(raw_text: str) -> Tuple[str, str, str, str]:
+def _parse_json_reply(raw_text: str) -> Tuple[str, str, str]:
     txt = raw_text.strip()
     m = re.search(r"\{.*\}", txt, flags=re.S)
     if m:
@@ -88,16 +160,16 @@ def _parse_json_reply(raw_text: str) -> Tuple[str, str, str, str]:
     vi = str(obj.get("vi", "")).strip()
     en = str(obj.get("en", "")).strip()
     lang = str(obj.get("lang", "")).strip() or ("Tiếng Việt" if vi else "")
-    return vi, en, lang, str(obj.get("src") or "")
+    return vi, en, lang
 
 
-def _call_generate_content(api_key: str, model: str, wav_b64: str, prompt: str) -> Tuple[str, str, str, str]:
+def _call_generate_content(api_key: str, model: str, wav_b64: str) -> Tuple[str, str, str]:
     url = f"{API_BASE}/models/{model}:generateContent"
     headers = {"Content-Type": "application/json", "x-goog-api-key": api_key}
     body = {
         "contents": [{"parts": [
             {"inline_data": {"mime_type": "audio/wav", "data": wav_b64}},
-            {"text": prompt},
+            {"text": _PROMPT},
         ]}],
         "generationConfig": {
             "temperature": 0.0,
@@ -112,14 +184,14 @@ def _call_generate_content(api_key: str, model: str, wav_b64: str, prompt: str) 
     return _parse_json_reply(text or "{}")
 
 
-def _call_interactions(api_key: str, model: str, wav_b64: str, prompt: str) -> Tuple[str, str, str, str]:
+def _call_interactions(api_key: str, model: str, wav_b64: str) -> Tuple[str, str, str]:
     url = f"{API_BASE}/interactions"
     headers = {"Content-Type": "application/json", "x-goog-api-key": api_key}
     body = {
         "model": model,
         "input": [
             {"type": "audio", "data": wav_b64, "mime_type": "audio/wav"},
-            {"type": "text", "text": prompt},
+            {"type": "text", "text": _PROMPT},
         ],
     }
     resp = _http.post(url, headers=headers, json=body, timeout=20.0)
@@ -134,10 +206,8 @@ def _call_interactions(api_key: str, model: str, wav_b64: str, prompt: str) -> T
     return _parse_json_reply("".join(text_parts) or "{}")
 
 
-def gemini_stt_translate(pcm_bytes: bytes, sr: int = SAMPLE_RATE,
-                         direction: str = directions.VI2EN) -> Tuple[str, str, str, str]:
-    """Nhan dang tieng noi + dich, tra (vi, en, lang, src); tu dong fallback neu 503."""
-    prompt = _PROMPTS[direction]
+def gemini_stt_translate(pcm_bytes: bytes, sr: int = SAMPLE_RATE) -> Tuple[str, str, str]:
+    """Nhan dang tieng Viet + dich sang tieng Anh, tu dong fallback neu 503."""
     api_key = os.getenv("GEMINI_API_KEY", "").strip()
     if not api_key:
         raise RuntimeError("Chua dat bien moi truong GEMINI_API_KEY (hoac file .env).")
@@ -148,33 +218,29 @@ def gemini_stt_translate(pcm_bytes: bytes, sr: int = SAMPLE_RATE,
 
     if mode == "interactions" or model == "gemini-4-hydrogen":
         try:
-            return _call_interactions(api_key, model, wav_b64, prompt)
+            return _call_interactions(api_key, model, wav_b64)
         except requests.HTTPError as exc:
             if exc.response is not None and exc.response.status_code in (404, 429, 503):
-                return _call_generate_content(api_key, "gemini-2.5-flash", wav_b64, prompt)
+                return _call_generate_content(api_key, "gemini-2.5-flash", wav_b64)
             raise
-    return _call_generate_content(api_key, model, wav_b64, prompt)
+    return _call_generate_content(api_key, model, wav_b64)
 
 
-def speak(text: str, lang: str = "en", sr: int = SAMPLE_RATE) -> bytes:
-    """Doc cau (lang = "en" hoac "vi") qua giong doc chay nong -> PCM 16 kHz mono int16 LE."""
-    text = text.strip()
+def sapi5_tts_en(en_text: str, sr: int = SAMPLE_RATE) -> bytes:
+    """Doc cau tieng Anh qua SAPI5 worker chay nong -> PCM 16 kHz mono int16 LE."""
+    text = en_text.strip()
     if not text:
         return bytes(sr // 5 * 2)
 
     with tempfile.TemporaryDirectory() as td:
         wav_path = os.path.join(td, "tts.wav")
-        _tts_worker.synth_wav(text, wav_path, lang)
+        _sapi_worker.synth_wav(text, wav_path)
         with wave.open(wav_path, "rb") as wf:
-            raw, rate, ch = wf.readframes(wf.getnframes()), wf.getframerate(), wf.getnchannels()
+            raw = wf.readframes(wf.getnframes())
 
     arr = np.frombuffer(raw, dtype="<i2").astype(np.float64)
     if arr.size == 0:
         return bytes(sr // 5 * 2)
-    if ch > 1:
-        arr = arr.reshape(-1, ch).mean(axis=1)
-    if rate != sr:  # Giong WinRT co the khong phai 16 kHz
-        arr = resample_poly(arr, sr, rate)
     peak = float(np.max(np.abs(arr)))
     if peak > 100.0:
         arr = arr * (0.75 * 32767.0 / peak)
@@ -183,12 +249,11 @@ def speak(text: str, lang: str = "en", sr: int = SAMPLE_RATE) -> bytes:
 
 def warm_up_loop(period_s: float = 45.0) -> None:
     """Bat san giong doc va giu ket noi Gemini mo, de cau dau tien khong bi cham."""
-    for lang, word in (("en", "Ready"), ("vi", "Sẵn sàng")):
-        try:
-            speak(word, lang)
-            print(f"[WARM] Giong doc {lang} da san sang.")
-        except Exception as exc:
-            print(f"[WARM] Khong bat duoc giong doc {lang}: {exc}")
+    try:
+        sapi5_tts_en("Ready")
+        print("[WARM] Giong doc da san sang.")
+    except Exception as exc:
+        print(f"[WARM] Khong bat duoc giong doc: {type(exc).__name__}: {exc}")
     model = os.getenv("GEMINI_MODEL", "gemini-2.5-flash").strip()
     first = True
     while True:
@@ -203,38 +268,27 @@ def warm_up_loop(period_s: float = 45.0) -> None:
         time.sleep(period_s)
 
 
-def process_utterance_real(pcm_bytes: bytes, sr: int = SAMPLE_RATE,
-                           direction: str = directions.VI2EN) -> dict:
-    """Chay tron vong: tieng noi -> chuan hoa -> Gemini (STT + dich) -> giong doc.
-
-    src_text = cau nguoi noi, out_text = ban dich (co dau), out_lang = tieng cua ban dich.
-    """
+def process_utterance_real(pcm_bytes: bytes, sr: int = SAMPLE_RATE) -> dict:
+    """Chay tron vong: Audio Viet -> chuan hoa -> Gemini (STT + Dich) -> SAPI5 TTS nong."""
     t0 = time.perf_counter()
     norm_pcm, has_signal = normalize_mic_pcm(pcm_bytes)
-    vi, en, lang, src = gemini_stt_translate(norm_pcm, sr, direction) if has_signal else ("", "", "", "")
+    if not has_signal:
+        return {
+            "mode": "gemini+sapi5", "lang": "", "vi_raw": "", "vi_text": "(no speech)",
+            "en_text": "(no speech)", "sample_rate": sr, "pcm_bytes": 0,
+            "pcm_b64": "", "stt_ms": 0.0, "mt_ms": 0.0, "tts_ms": 0.0, "total_ms": 0.0,
+        }
+    vi_raw, en_text, lang = gemini_stt_translate(norm_pcm, sr)
     t1 = time.perf_counter()
-    src = directions.source_lang(direction, src, lang)
-    src_text, out_text, out_lang = (en, vi, "vi") if src == "en" else (vi, en, "en")
-    tts_pcm, tts_error = b"", ""
-    if out_text:
-        try:
-            tts_pcm = speak(out_text, out_lang, sr)
-        except RuntimeError as exc:
-            if out_lang == "en":
-                raise
-            tts_error = str(exc)  # Thieu giong Viet: van hien chu len LCD va dashboard
+    tts_pcm = sapi5_tts_en(en_text, sr) if en_text.strip() else b""
     t2 = time.perf_counter()
+
     return {
-        "mode": "gemini+tts",
+        "mode": "gemini+sapi5",
         "lang": lang,
-        "vi_raw": vi,
-        "vi_text": strip_vn_accents(vi) or "(no speech)",
-        "en_text": strip_vn_accents(en) or "(no speech)",
-        "src_text": src_text,
-        "out_text": out_text,
-        "out_lang": out_lang,
-        "lcd_text": strip_vn_accents(out_text),
-        "tts_error": tts_error,
+        "vi_raw": vi_raw,
+        "vi_text": strip_vn_accents(vi_raw) or "(no speech)",
+        "en_text": strip_vn_accents(en_text) or "(no speech)",
         "sample_rate": sr,
         "pcm_bytes": len(tts_pcm),
         "pcm_b64": base64.b64encode(tts_pcm).decode("ascii"),

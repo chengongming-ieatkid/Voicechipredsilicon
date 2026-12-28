@@ -1,6 +1,6 @@
-"""TTS Anh/Viet tren macOS bang lenh `say` co san (thay SAPI5 cua Windows).
+"""TTS tieng Anh tren macOS bang lenh `say` co san (thay SAPI5 cua Windows).
 
-Doi giong: dat bien MAC_TTS_VOICE (Anh) / MAC_TTS_VOICE_VI (Viet) trong .env (xem danh sach: say -v '?').
+Doi giong: dat bien MAC_TTS_VOICE trong .env (xem danh sach: say -v '?').
 """
 from __future__ import annotations
 
@@ -8,11 +8,10 @@ import os, subprocess
 
 
 class MacSayTTS:
-    """Cung giao dien synth_wav/close voi WarmWindowsTTS trong win_tts.py."""
+    """Cung giao dien synth_wav/close voi _WarmSapiTTS trong real_ai.py."""
 
-    def synth_wav(self, text: str, wav_path: str, lang: str = "en") -> None:
-        voice = (os.getenv("MAC_TTS_VOICE_VI", "Linh") if lang == "vi"
-                 else os.getenv("MAC_TTS_VOICE", "Samantha")).strip()
+    def synth_wav(self, text: str, wav_path: str) -> None:
+        voice = os.getenv("MAC_TTS_VOICE", "Samantha").strip()
         # Dua van ban qua stdin de cau bat dau bang '-' khong bi hieu la tham so.
         proc = subprocess.run(
             ["say", "-v", voice, "-o", wav_path, "--file-format=WAVE",

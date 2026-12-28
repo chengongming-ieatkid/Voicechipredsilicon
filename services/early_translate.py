@@ -12,8 +12,6 @@ import numpy as np
 import requests
 from scipy.signal import butter, sosfilt
 
-from services import directions
-
 FRAME_BYTES = 320        # 10 ms @ 16 kHz int16
 PRE_FRAMES = 20          # Lay on nen tu 200 ms dau (nam trong pre-roll 300 ms)
 OFF_RATIO = 1.75         # Nguong "con tieng", giong muc SW0 cua adaptive_vad
@@ -79,10 +77,8 @@ class EarlyTranslator:
         self._pool = ThreadPoolExecutor(max_workers=4)
         self._early: Optional[Future] = None
         self.calls = 0
-        self.direction = directions.VI2EN
 
-    def start(self, direction: str = directions.VI2EN) -> None:
-        self.direction = direction  # Chot tu dau cau: gat switch giua cau khong lam lech
+    def start(self) -> None:
         self._early = None
         self.calls = 0
         self.tail.start()
@@ -104,12 +100,12 @@ class EarlyTranslator:
 
     def _submit(self, pcm: bytes) -> Future:
         self.calls += 1
-        return self._pool.submit(self._post, pcm, self.direction)
+        return self._pool.submit(self._post, pcm)
 
-    def _post(self, pcm: bytes, direction: str) -> dict:
+    def _post(self, pcm: bytes) -> dict:
         for attempt in (1, 2):  # Mang chap chon: thu lai 1 lan truoc khi bo cau
             try:
-                r = requests.post(self.url, data=pcm, timeout=12.0, params={"direction": direction},
+                r = requests.post(self.url, data=pcm, timeout=12.0,
                                   headers={"Content-Type": "application/octet-stream"})
                 r.raise_for_status()
                 return r.json()
