@@ -66,7 +66,7 @@ def call(sess, key: str, model: str, prompt: str, thinking, wav_b64: str):
     try:
         d = r.json()
         parts = d["candidates"][0]["content"]["parts"]
-        vi, en, _ = real_ai._parse_json_reply("".join(p.get("text", "") for p in parts if not p.get("thought")))
+        vi, en, *_ = real_ai._parse_json_reply("".join(p.get("text", "") for p in parts if not p.get("thought")))
     except Exception as exc:
         raise ApiError(0, f"JSON tra ve sai dang ({type(exc).__name__})") from exc
     return dt, vi, en, str(d.get("modelVersion", "?"))

@@ -6,14 +6,16 @@ Chay:
 """
 from __future__ import annotations
 
-import argparse, base64, os, struct, sys, textwrap, time
+import argparse, base64, os, struct, sys, time
 from typing import Optional
 
 ROOT_DIR = os.path.dirname(os.path.abspath(__file__))
 sys.path.insert(0, ROOT_DIR)
 sys.path.insert(0, os.path.join(ROOT_DIR, "tools"))
+from services import directions
 from services.dashboard_state import TelemetryClient
 from services.early_translate import EarlyTranslator
+from services.lcd_text import format_lcd_payload, wrap_lcd_lines
 
 from selftest_uart import (
     CMD_LCD_CLEAR, CMD_SET_STATE, CMD_SHOW_MS, FrameParser,
@@ -28,19 +30,6 @@ STATE_IDLE, STATE_LISTEN, STATE_THINK, STATE_SPEAK, STATE_ERROR = 0, 1, 2, 3, 4
 CMD_BEEP = 0x02
 
 
-def format_lcd_payload(line1: str, line2: str) -> bytes:
-    """Chuan hoa 2 dong ASCII 16 ky tu (tong 32 byte) cho khung TEXT."""
-    b1 = line1.encode("ascii", errors="replace")[:16].ljust(16, b" ")
-    b2 = line2.encode("ascii", errors="replace")[:16].ljust(16, b" ")
-    return b1 + b2
-
-
-def wrap_lcd_lines(text: str, width: int = 16) -> list[str]:
-    """Ngat chuoi ASCII thanh danh sach cac dong <= 16 ky tu cho LCD1602."""
-    clean = " ".join(text.encode("ascii", errors="replace").decode("ascii").split())
-    return textwrap.wrap(clean, width=width, break_long_words=True, break_on_hyphens=False) or [""]
-
-
 def build_ctrl_frame(seq: int, cmd: int, param: int = 0) -> bytes:
     return pack_frame(TYPE_CTRL, seq & 0xFF, struct.pack(">BH", cmd & 0xFF, param & 0xFFFF))
 
@@ -48,8 +37,7 @@ def build_ctrl_frame(seq: int, cmd: int, param: int = 0) -> bytes:
 class VoiceBridgeHost:
     """Quan ly luong khung UART, goi /translate, dieu toc credit va do latency."""
 
-    def __init__(self, ser, server_url: str, chunk_sz: int = 512, save_dir: Optional[str] = None,
-                 early: bool = True) -> None:
+    def __init__(self, ser, server_url: str, chunk_sz=512, save_dir=None, early=True) -> None:
         self.ser, self.server_url = ser, server_url.rstrip("/")
         self.chunk_sz, self.save_dir = chunk_sz, save_dir
         self.parser = FrameParser(timeout_s=0.10)  # Windows FTDI latency timer 16 ms
@@ -64,6 +52,7 @@ class VoiceBridgeHost:
         self.lcd_idx, self.lcd_next_t = 0, 0.0
         self.tel = TelemetryClient(self.server_url)
         self.ai = EarlyTranslator(self.server_url, early)
+        self.direction = directions.VI2EN  # Doi bang SW5/SW6
         self.t_voice_end = 0.0  # Moc noi xong that (giam khao bam gio tu day)
 
     def _next_seq(self) -> int:
@@ -78,6 +67,30 @@ class VoiceBridgeHost:
     def send_ctrl(self, cmd: int, param: int = 0) -> None:
         self.ser.write(build_ctrl_frame(self._next_seq(), cmd, param))
         self.ser.flush()
+
+    def reset_utt(self) -> None:
+        self.utt_pcm.clear()
+        self.utt_frames = self.utt_drops = 0
+        self.last_aup_seq = None
+        self.to0, self.crc0 = self.parser.timeouts, self.parser.crc_errors
+        self.saw_speech_end = self.utt_ready = False
+
+    def show_ready(self) -> None:
+        self.send_text("VoiceBridge 2026", directions.LCD_NAMES[self.direction])
+
+    def go_idle(self) -> None:
+        self.send_ctrl(CMD_SET_STATE, STATE_IDLE)
+        self.show_ready()
+        self.tel.send({"state": "IDLE"})
+
+    def on_switches(self, sw: int, idle: bool) -> None:
+        new = directions.from_switches(sw)
+        if new != self.direction:
+            self.direction = new
+            print(f"[MODE] Chieu dich: {directions.LCD_NAMES[new]}")
+            if idle:  # Dang nghe/dich/doc thi khong de len LCD
+                self.lcd_lines = []
+                self.show_ready()
 
     def start_lcd_scroll(self, text: str) -> None:
         self.lcd_lines = wrap_lcd_lines(text, 16)
@@ -101,21 +114,19 @@ class VoiceBridgeHost:
                 st = parse_status(payload)
                 if st is not None:
                     self.credit.on_status(st["fifo_free"])
+                    self.on_switches(st["sw"], st["state"] == STATE_IDLE)
                     now = time.monotonic()
                     if now - self._last_st_push >= 0.25:
                         self._last_st_push = now
                         self.tel.send({k: st[k] for k in ("fifo_free", "sw", "crc_err", "overflow", "underrun")})
             elif ftype == TYPE_AUDIO_UP and len(payload) >= 2:
-                flags = payload[0]
-                pcm = payload[1:]
+                flags, pcm = payload[0], payload[1:]
                 if flags & 0x02:  # Bit 1 = khung dau cau
-                    self.ai.start()
+                    self.ai.start(self.direction)
                     self.utt_pcm = bytearray(pcm)
-                    self.utt_frames = 1
-                    self.utt_drops = 0
+                    self.utt_frames, self.utt_drops = 1, 0
                     self.last_aup_seq = seq
-                    self.to0 = self.parser.timeouts
-                    self.crc0 = self.parser.crc_errors
+                    self.to0, self.crc0 = self.parser.timeouts, self.parser.crc_errors
                 else:
                     if self.last_aup_seq is not None:
                         diff = (seq - self.last_aup_seq) & 0xFF
@@ -135,11 +146,7 @@ class VoiceBridgeHost:
         print(f"[EVENT] 0x{ev:02X} {EVENT_NAMES.get(ev, 'UNKNOWN')}")
         if ev == 0x01:  # SPEECH_START
             self.lcd_lines = []
-            self.utt_pcm.clear()
-            self.utt_frames = self.utt_drops = 0
-            self.last_aup_seq = None
-            self.to0, self.crc0 = self.parser.timeouts, self.parser.crc_errors
-            self.saw_speech_end = self.utt_ready = False
+            self.reset_utt()
             self.t_speech_start = now
             self.send_text("Status: LISTEN", "Recording...")
             self.tel.send({"state": "LISTEN"})
@@ -190,20 +197,13 @@ class VoiceBridgeHost:
 
     def handle_utterance(self) -> None:
         pcm_in = bytes(self.utt_pcm)
-        frames = self.utt_frames
-        drops = self.utt_drops
+        frames, drops = self.utt_frames, self.utt_drops
         d_to = self.parser.timeouts - self.to0
         d_crc = self.parser.crc_errors - self.crc0
-        self.utt_pcm.clear()
-        self.utt_frames = self.utt_drops = 0
-        self.last_aup_seq = None
-        self.to0, self.crc0 = self.parser.timeouts, self.parser.crc_errors
-        self.saw_speech_end = self.utt_ready = False
+        self.reset_utt()
         if len(pcm_in) < 6400:  # < 200 ms: bo qua tieng click / nhieu ngan
             print(f"[SKIP] Cau qua ngan ({len(pcm_in)} B, {frames} khung, drop={drops}, to={d_to}, crc={d_crc})")
-            self.send_ctrl(CMD_SET_STATE, STATE_IDLE)
-            self.send_text("VoiceBridge 2026", "Status: IDLE")
-            self.tel.send({"state": "IDLE"})
+            self.go_idle()
             return
 
         self.utt_id += 1
@@ -229,36 +229,36 @@ class VoiceBridgeHost:
             self.send_text("Status: ERROR", "Check server.py")
             self.tel.send({"state": "ERROR"})
             time.sleep(1.5)
-            self.send_ctrl(CMD_SET_STATE, STATE_IDLE)
-            self.send_text("VoiceBridge 2026", "Status: IDLE")
-            self.tel.send({"state": "IDLE"})
+            self.go_idle()
             return
 
         http_ms = (time.perf_counter() - t_http0) * 1000.0
-        lang = str(data.get("lang") or "Tiếng Việt")
-        vi_text = str(data.get("vi_raw") or data.get("vi_text", ""))
-        en_text = str(data.get("en_text", ""))
+        lang, out_lang = str(data.get("lang") or "Tiếng Việt"), str(data.get("out_lang", "en"))
+        src_text, out_text = str(data.get("src_text", "")), str(data.get("out_text", ""))
         tts_pcm = base64.b64decode(data["pcm_b64"])
-        print(f"  [{lang}] '{vi_text}' -> EN: '{en_text}' | cho them={http_ms:.0f} ms "
+        print(f"  [{lang}] '{src_text}' -> {out_lang.upper()}: '{out_text}' | cho them={http_ms:.0f} ms "
               f"{'GUI SOM' if early else 'gui thuong'}, {self.ai.calls} lan goi "
               f"(STT={data.get('stt_ms')} MT={data.get('mt_ms')} TTS={data.get('tts_ms')} ms)")
 
-        if en_text == "(no speech)":
-            self.send_ctrl(CMD_SET_STATE, STATE_IDLE)
-            self.send_text("VoiceBridge 2026", "Status: IDLE")
-            self.tel.send({"state": "IDLE"})
+        if not out_text:
+            self.go_idle()
             return
 
-        self.start_lcd_scroll(en_text)
+        self.start_lcd_scroll(str(data.get("lcd_text", "")))
         self.tel.send({"state": "SPEAK", "utterance": {
-            "lang": lang, "vi_raw": vi_text, "en_text": en_text, "dur_s": len(pcm_in) / 32000.0,
+            "lang": lang, "src_text": src_text, "out_text": out_text, "out_lang": out_lang,
+            "dur_s": len(pcm_in) / 32000.0,
             **{k: float(data.get(k, 0.0)) for k in ("stt_ms", "tts_ms", "total_ms")}}})
-        self.stream_tts_audio(tts_pcm)
+        if tts_pcm:
+            self.stream_tts_audio(tts_pcm)
+        else:
+            print(f"[WARN] Khong co tieng de phat: {data.get('tts_error')}")
+            self._on_event(0x05)  # Ve IDLE nhu khi phat xong, chu van tren LCD
 
     def run_forever(self) -> None:
         self.send_ctrl(CMD_LCD_CLEAR, 0)
         time.sleep(0.05)
-        self.send_text("VoiceBridge 2026", "Status: IDLE")
+        self.show_ready()
         self.send_ctrl(CMD_BEEP, 80)
         print("Bridge da san sang! Gat SW[15:12] = 0000 (Mode 0) va noi vao mic (hoac SW[4]=1 + BTNC).")
         while True:

@@ -21,14 +21,15 @@ D, GEMINI_S = sys.argv[1], float(sys.argv[2]) if len(sys.argv) > 2 else 1.2
 PORT, fail_once = 8765, set()
 
 
-def fake_ai(pcm, sr=16000):
+def fake_ai(pcm, sr=16000, direction="vi2en"):
     time.sleep(GEMINI_S)
     x = np.frombuffer(pcm, dtype="<i2")
     if x[0] == 12345 and not fail_once:  # Ca thu loi mang: lan dau hong
         fail_once.add(1)
         raise RuntimeError("loi mang gia lap")
     tts = (3000 * np.sin(np.arange(8000) * 0.2)).astype("<i2").tobytes()
-    return {"lang": "Tiếng Việt", "vi_raw": "x", "vi_text": "x", "en_text": f"dur {len(pcm) // 32}",
+    return {"lang": "Tiếng Việt", "src_text": "x", "out_text": f"dur {len(pcm) // 32}",
+            "out_lang": "en", "lcd_text": f"dur {len(pcm) // 32}", "tts_error": "",
             "pcm_b64": base64.b64encode(tts).decode(), "stt_ms": GEMINI_S * 1000, "mt_ms": 0, "tts_ms": 0, "total_ms": 0}
 
 
@@ -136,7 +137,7 @@ def main():
     both = [(x["lat"], y["lat"]) for x, y in zip(a, b) if x and y and x["full"] and y["full"]]
     print(f"{len(both)} ca chung: cu {np.median([p[0] for p in both]):.2f} s -> moi {np.median([p[1] for p in both]):.2f} s (giua)")
     ai = uart_bridge.EarlyTranslator(f"http://127.0.0.1:{PORT}")
-    out = ai.finish(np.full(8000, 12345, "<i2").tobytes())[0].result()["en_text"]
+    out = ai.finish(np.full(8000, 12345, "<i2").tobytes())[0].result()["out_text"]
     print("loi mang lan dau, thu lai:", "duoc" if fail_once and out == "dur 500" else "HONG")
     print("dashboard:", len(server.store.snapshot("")["history"]), "| loi trong log:", log.getvalue().count("[ERROR]"))
 

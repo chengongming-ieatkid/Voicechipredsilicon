@@ -50,12 +50,13 @@ class DashboardStore:
     def add_utterance(
         self,
         lang: str,
-        vi_raw: str,
-        en_text: str,
+        src_text: str,
+        out_text: str,
         stt_ms: float,
         tts_ms: float,
         total_ms: float,
         dur_s: float,
+        out_lang: str = "en",
     ) -> None:
         with self._lock:
             self._seq_id += 1
@@ -63,8 +64,9 @@ class DashboardStore:
                 "id": self._seq_id,
                 "time": time.strftime("%H:%M:%S"),
                 "lang": lang or "Tiếng Việt",
-                "vi_raw": vi_raw,
-                "en_text": en_text,
+                "src_text": src_text,
+                "out_text": out_text,
+                "out_lang": out_lang,
                 "stt_ms": stt_ms,
                 "tts_ms": tts_ms,
                 "total_ms": total_ms,

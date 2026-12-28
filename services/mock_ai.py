@@ -10,6 +10,8 @@ from typing import Dict
 
 import numpy as np
 
+from services import directions
+
 SAMPLE_RATE = 16000
 
 MOCK_PHRASES = [
@@ -71,7 +73,8 @@ def mock_tts(en_text: str, sr: int = SAMPLE_RATE) -> bytes:
     return pcm.tobytes()
 
 
-def process_utterance(pcm_bytes: bytes, sr: int = SAMPLE_RATE) -> dict:
+def process_utterance(pcm_bytes: bytes, sr: int = SAMPLE_RATE,
+                      direction: str = directions.VI2EN) -> dict:
     """Xu ly tron vong STT -> Dich -> TTS (offline khi MOCK_AI=1)."""
     mock_flag = os.getenv("MOCK_AI", "1")
     if mock_flag != "1":
@@ -85,13 +88,22 @@ def process_utterance(pcm_bytes: bytes, sr: int = SAMPLE_RATE) -> dict:
     t1 = time.perf_counter()
     en_text = mock_translate(vi_text)
     t2 = time.perf_counter()
-    tts_pcm = mock_tts(en_text, sr)
+    # Tu nhan biet: cau gia lap doi luot Viet, Anh, Viet...
+    to_vi = direction == directions.EN2VI or (direction == directions.AUTO and _utterance_idx % 2 == 0)
+    src_text, out_text = (en_text, vi_text) if to_vi else (vi_text, en_text)
+    tts_pcm = mock_tts(out_text, sr)
     t3 = time.perf_counter()
 
     return {
         "mode": "mock",
         "vi_text": vi_text,
         "en_text": en_text,
+        "lang": "Tiếng Anh" if to_vi else "Tiếng Việt",
+        "src_text": src_text,
+        "out_text": out_text,
+        "out_lang": "vi" if to_vi else "en",
+        "lcd_text": out_text,
+        "tts_error": "",
         "sample_rate": sr,
         "pcm_bytes": len(tts_pcm),
         "pcm_b64": base64.b64encode(tts_pcm).decode("ascii"),
