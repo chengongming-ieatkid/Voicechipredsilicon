@@ -17,24 +17,24 @@ import numpy as np
 import requests
 
 from services.mac_tts import MacSayTTS
+from services.vi_tts import tts_vi_pcm
 
 SAMPLE_RATE = 16000
 API_BASE = "https://generativelanguage.googleapis.com/v1beta"
 _PROMPT = (
-    "You are an expert speech translator specializing in ALL Vietnamese regional dialects "
-    "(Northern / Bac, Central / Trung such as Nghe An, Ha Tinh, Hue, Quang Nam, Binh Dinh, "
-    "and Southern / Nam such as Saigon and Mekong Delta, including local dialect words like "
-    "mo, te, rang, rua, mi, tau, hong, ben, dzay) as well as ethnic minority languages spoken "
-    "in Vietnam (e.g., Hmong / H'Mong, Khmer, Thai, Tay, Nung, Ede, Cham, Muong). "
-    "Listen carefully to the audio, transcribe the exact speech into \"vi\" (use proper "
-    "Vietnamese diacritics for Vietnamese; for an ethnic language write the original/phonetic "
-    "text plus its Vietnamese meaning in parentheses if known), and translate it faithfully into "
-    "natural English into \"en\". Set \"lang\" to a short Vietnamese label such as "
-    "\"Tiếng Việt (Bắc)\", \"Tiếng Việt (Trung)\", \"Tiếng Việt (Nam)\", \"Tiếng Việt\", "
-    "\"Tiếng H'Mông\", \"Tiếng Khmer\", \"Tiếng Thái\", etc. "
-    "Do NOT invent or guess words if the audio is only silence, noise, clicks, or unintelligible; "
-    "in that case return {\"vi\": \"\", \"en\": \"\", \"lang\": \"\"}. "
-    "Return ONLY valid JSON: {\"vi\": \"...\", \"en\": \"...\", \"lang\": \"...\"}."
+    "You are a strict two-way speech translator (Vietnamese <-> English; also recognize "
+    "Vietnamese regional dialects Northern/Central/Southern and ethnic languages like Hmong, "
+    "Khmer, Thai, Tay, Nung, Ede, Cham, Muong; translate any non-Vietnamese language into Vietnamese).\n"
+    "Rules:\n"
+    "1. Transcribe the spoken audio verbatim into \"source_text\".\n"
+    "2. Translate \"source_text\" into the OTHER language and put the translation into \"translated_text\":\n"
+    "   - Spoken Vietnamese (any dialect) or VN ethnic language -> \"translated_text\" MUST be natural English, \"target_lang\": \"en\", \"lang\": e.g. \"Tiếng Việt (Bắc) → Anh\", \"Tiếng Việt (Trung) → Anh\", \"Tiếng Việt (Nam) → Anh\", \"Tiếng Việt → Anh\".\n"
+    "   - Spoken English or any other foreign language -> \"translated_text\" MUST be natural Vietnamese with full diacritics (NEVER repeat English), \"target_lang\": \"vi\", \"lang\": e.g. \"Tiếng Anh → Việt\".\n"
+    "3. If audio is silence, noise, clicks, or unintelligible, return {\"source_text\":\"\",\"translated_text\":\"\",\"lang\":\"\",\"target_lang\":\"en\"}.\n"
+    "Examples:\n"
+    "- Audio says 'Xin chào' -> {\"source_text\":\"Xin chào\",\"translated_text\":\"Hello\",\"lang\":\"Tiếng Việt → Anh\",\"target_lang\":\"en\"}\n"
+    "- Audio says 'How are you?' -> {\"source_text\":\"How are you?\",\"translated_text\":\"Bạn khỏe không?\",\"lang\":\"Tiếng Anh → Việt\",\"target_lang\":\"vi\"}\n"
+    "Return ONLY valid JSON."
 )
 
 _WARM_SAPI_SCRIPT = r"""
@@ -103,15 +103,15 @@ class _WarmSapiTTS:
                 raise RuntimeError(f"SAPI5 worker loi: {reply}")
 
     def close(self) -> None:
-        if self._proc is not None:
-            try:
-                if self._proc.stdin and self._proc.poll() is None:
-                    self._proc.stdin.write("__EXIT__\n")
-                    self._proc.stdin.flush()
-                self._proc.wait(timeout=2)
-            except Exception:
-                self._proc.kill()
-            self._proc = None
+        if self._proc is None:
+            return
+        try:
+            if self._proc.stdin and self._proc.poll() is None:
+                self._proc.stdin.write("__EXIT__\n"); self._proc.stdin.flush()
+            self._proc.wait(timeout=2)
+        except Exception:
+            self._proc.kill()
+        self._proc = None
 
 
 _sapi_worker = MacSayTTS() if sys.platform == "darwin" else _WarmSapiTTS()
@@ -144,9 +144,7 @@ def pcm16_to_wav_bytes(pcm_bytes: bytes, sr: int = SAMPLE_RATE) -> bytes:
     """Dong goi PCM 16-bit mono LE thanh buffer WAV."""
     buf = io.BytesIO()
     with wave.open(buf, "wb") as wf:
-        wf.setnchannels(1)
-        wf.setsampwidth(2)
-        wf.setframerate(sr)
+        wf.setnchannels(1); wf.setsampwidth(2); wf.setframerate(sr)
         wf.writeframes(pcm_bytes)
     return buf.getvalue()
 
@@ -154,13 +152,13 @@ def pcm16_to_wav_bytes(pcm_bytes: bytes, sr: int = SAMPLE_RATE) -> bytes:
 def _parse_json_reply(raw_text: str) -> Tuple[str, str, str]:
     txt = raw_text.strip()
     m = re.search(r"\{.*\}", txt, flags=re.S)
-    if m:
-        txt = m.group(0)
-    obj = json.loads(txt)
-    vi = str(obj.get("vi", "")).strip()
-    en = str(obj.get("en", "")).strip()
-    lang = str(obj.get("lang", "")).strip() or ("Tiếng Việt" if vi else "")
-    return vi, en, lang
+    obj = json.loads(m.group(0) if m else txt)
+    src = str(obj.get("source_text", obj.get("vi", ""))).strip()
+    dst = str(obj.get("translated_text", obj.get("en", ""))).strip()
+    lang = str(obj.get("lang", "")).strip() or ("Tiếng Việt" if src else "")
+    if str(obj.get("target_lang", "")).strip().lower() == "vi" and "việt" not in lang.lower() and "viet" not in lang.lower():
+        lang = f"{lang} → Việt" if lang else "Tiếng Anh → Việt"
+    return src, dst, lang
 
 
 def _call_generate_content(api_key: str, model: str, wav_b64: str) -> Tuple[str, str, str]:
@@ -187,22 +185,17 @@ def _call_generate_content(api_key: str, model: str, wav_b64: str) -> Tuple[str,
 def _call_interactions(api_key: str, model: str, wav_b64: str) -> Tuple[str, str, str]:
     url = f"{API_BASE}/interactions"
     headers = {"Content-Type": "application/json", "x-goog-api-key": api_key}
-    body = {
-        "model": model,
-        "input": [
-            {"type": "audio", "data": wav_b64, "mime_type": "audio/wav"},
-            {"type": "text", "text": _PROMPT},
-        ],
-    }
+    body = {"model": model, "input": [
+        {"type": "audio", "data": wav_b64, "mime_type": "audio/wav"},
+        {"type": "text", "text": _PROMPT},
+    ]}
     resp = _http.post(url, headers=headers, json=body, timeout=20.0)
     resp.raise_for_status()
-    data = resp.json()
-    text_parts = []
-    for step in data.get("steps", []):
-        if step.get("type") == "model_output":
-            for item in step.get("content", []):
-                if item.get("type") == "text":
-                    text_parts.append(item.get("text", ""))
+    text_parts = [
+        item.get("text", "")
+        for step in resp.json().get("steps", []) if step.get("type") == "model_output"
+        for item in step.get("content", []) if item.get("type") == "text"
+    ]
     return _parse_json_reply("".join(text_parts) or "{}")
 
 
@@ -211,11 +204,9 @@ def gemini_stt_translate(pcm_bytes: bytes, sr: int = SAMPLE_RATE) -> Tuple[str, 
     api_key = os.getenv("GEMINI_API_KEY", "").strip()
     if not api_key:
         raise RuntimeError("Chua dat bien moi truong GEMINI_API_KEY (hoac file .env).")
-
     model = os.getenv("GEMINI_MODEL", "gemini-2.5-flash").strip()
     mode = os.getenv("GEMINI_API_MODE", "generate_content").strip().lower()
     wav_b64 = base64.b64encode(pcm16_to_wav_bytes(pcm_bytes, sr)).decode("ascii")
-
     if mode == "interactions" or model == "gemini-4-hydrogen":
         try:
             return _call_interactions(api_key, model, wav_b64)
@@ -231,13 +222,11 @@ def sapi5_tts_en(en_text: str, sr: int = SAMPLE_RATE) -> bytes:
     text = en_text.strip()
     if not text:
         return bytes(sr // 5 * 2)
-
     with tempfile.TemporaryDirectory() as td:
         wav_path = os.path.join(td, "tts.wav")
         _sapi_worker.synth_wav(text, wav_path)
         with wave.open(wav_path, "rb") as wf:
             raw = wf.readframes(wf.getnframes())
-
     arr = np.frombuffer(raw, dtype="<i2").astype(np.float64)
     if arr.size == 0:
         return bytes(sr // 5 * 2)
@@ -278,17 +267,27 @@ def process_utterance_real(pcm_bytes: bytes, sr: int = SAMPLE_RATE) -> dict:
             "en_text": "(no speech)", "sample_rate": sr, "pcm_bytes": 0,
             "pcm_b64": "", "stt_ms": 0.0, "mt_ms": 0.0, "tts_ms": 0.0, "total_ms": 0.0,
         }
-    vi_raw, en_text, lang = gemini_stt_translate(norm_pcm, sr)
+    vi_raw, out_raw, lang = gemini_stt_translate(norm_pcm, sr)
     t1 = time.perf_counter()
-    tts_pcm = sapi5_tts_en(en_text, sr) if en_text.strip() else b""
+    lg = lang.lower()
+    to_vi = ("→ việt" in lg) or ("-> việt" in lg) or ("→ viet" in lg) or ("-> viet" in lg)
+    if not out_raw.strip():
+        tts_pcm = b""
+    elif to_vi:
+        tts_pcm = tts_vi_pcm(out_raw, sr)
+    else:
+        tts_pcm = sapi5_tts_en(out_raw, sr)
     t2 = time.perf_counter()
 
+    lcd_text = strip_vn_accents(out_raw) or "(no speech)"
     return {
-        "mode": "gemini+sapi5",
+        "mode": "gemini+tts2way",
         "lang": lang,
+        "target_lang": "vi" if to_vi else "en",
         "vi_raw": vi_raw,
         "vi_text": strip_vn_accents(vi_raw) or "(no speech)",
-        "en_text": strip_vn_accents(en_text) or "(no speech)",
+        "en_text": (out_raw.strip() if to_vi else lcd_text) or "(no speech)",
+        "lcd_text": lcd_text,
         "sample_rate": sr,
         "pcm_bytes": len(tts_pcm),
         "pcm_b64": base64.b64encode(tts_pcm).decode("ascii"),

@@ -239,7 +239,7 @@ class VoiceBridgeHost:
         vi_text = str(data.get("vi_raw") or data.get("vi_text", ""))
         en_text = str(data.get("en_text", ""))
         tts_pcm = base64.b64decode(data["pcm_b64"])
-        print(f"  [{lang}] '{vi_text}' -> EN: '{en_text}' | cho them={http_ms:.0f} ms "
+        print(f"  [{lang}] '{vi_text}' -> '{en_text}' | cho them={http_ms:.0f} ms "
               f"{'GUI SOM' if early else 'gui thuong'}, {self.ai.calls} lan goi "
               f"(STT={data.get('stt_ms')} MT={data.get('mt_ms')} TTS={data.get('tts_ms')} ms)")
 
@@ -249,7 +249,7 @@ class VoiceBridgeHost:
             self.tel.send({"state": "IDLE"})
             return
 
-        self.start_lcd_scroll(en_text)
+        self.start_lcd_scroll(str(data.get("lcd_text") or en_text))
         self.tel.send({"state": "SPEAK", "utterance": {
             "lang": lang, "vi_raw": vi_text, "en_text": en_text, "dur_s": len(pcm_in) / 32000.0,
             **{k: float(data.get(k, 0.0)) for k in ("stt_ms", "tts_ms", "total_ms")}}})
