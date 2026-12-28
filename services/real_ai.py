@@ -10,11 +10,13 @@ KHONG dat API key trong ma nguon; doc tu bien moi truong hoac file .env cuc bo.
 """
 from __future__ import annotations
 
-import atexit, base64, io, json, os, re, subprocess, tempfile, threading, time, unicodedata, wave
+import atexit, base64, io, json, os, re, subprocess, sys, tempfile, threading, time, unicodedata, wave
 from typing import Optional, Tuple
 
 import numpy as np
 import requests
+
+from services.mac_tts import MacSayTTS
 
 SAMPLE_RATE = 16000
 API_BASE = "https://generativelanguage.googleapis.com/v1beta"
@@ -112,7 +114,7 @@ class _WarmSapiTTS:
             self._proc = None
 
 
-_sapi_worker = _WarmSapiTTS()
+_sapi_worker = MacSayTTS() if sys.platform == "darwin" else _WarmSapiTTS()
 _http = requests.Session()
 
 
@@ -243,6 +245,27 @@ def sapi5_tts_en(en_text: str, sr: int = SAMPLE_RATE) -> bytes:
     if peak > 100.0:
         arr = arr * (0.75 * 32767.0 / peak)
     return np.clip(np.round(arr), -32768, 32767).astype("<i2").tobytes()
+
+
+def warm_up_loop(period_s: float = 45.0) -> None:
+    """Bat san giong doc va giu ket noi Gemini mo, de cau dau tien khong bi cham."""
+    try:
+        sapi5_tts_en("Ready")
+        print("[WARM] Giong doc da san sang.")
+    except Exception as exc:
+        print(f"[WARM] Khong bat duoc giong doc: {type(exc).__name__}: {exc}")
+    model = os.getenv("GEMINI_MODEL", "gemini-2.5-flash").strip()
+    first = True
+    while True:
+        try:  # Chi hoi thong tin model, khong sinh noi dung
+            r = _http.get(f"{API_BASE}/models/{model}", timeout=10.0,
+                          headers={"x-goog-api-key": os.getenv("GEMINI_API_KEY", "").strip()})
+            if first or r.status_code != 200:
+                print(f"[WARM] Ket noi Gemini {model}: HTTP {r.status_code}")
+            first = False
+        except requests.RequestException as exc:
+            print(f"[WARM] Chua noi duoc Gemini: {type(exc).__name__}")
+        time.sleep(period_s)
 
 
 def process_utterance_real(pcm_bytes: bytes, sr: int = SAMPLE_RATE) -> dict:
