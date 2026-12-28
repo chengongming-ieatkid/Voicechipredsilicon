@@ -247,6 +247,27 @@ def sapi5_tts_en(en_text: str, sr: int = SAMPLE_RATE) -> bytes:
     return np.clip(np.round(arr), -32768, 32767).astype("<i2").tobytes()
 
 
+def warm_up_loop(period_s: float = 45.0) -> None:
+    """Bat san giong doc va giu ket noi Gemini mo, de cau dau tien khong bi cham."""
+    try:
+        sapi5_tts_en("Ready")
+        print("[WARM] Giong doc da san sang.")
+    except Exception as exc:
+        print(f"[WARM] Khong bat duoc giong doc: {type(exc).__name__}: {exc}")
+    model = os.getenv("GEMINI_MODEL", "gemini-2.5-flash").strip()
+    first = True
+    while True:
+        try:  # Chi hoi thong tin model, khong sinh noi dung
+            r = _http.get(f"{API_BASE}/models/{model}", timeout=10.0,
+                          headers={"x-goog-api-key": os.getenv("GEMINI_API_KEY", "").strip()})
+            if first or r.status_code != 200:
+                print(f"[WARM] Ket noi Gemini {model}: HTTP {r.status_code}")
+            first = False
+        except requests.RequestException as exc:
+            print(f"[WARM] Chua noi duoc Gemini: {type(exc).__name__}")
+        time.sleep(period_s)
+
+
 def process_utterance_real(pcm_bytes: bytes, sr: int = SAMPLE_RATE) -> dict:
     """Chay tron vong: Audio Viet -> chuan hoa -> Gemini (STT + Dich) -> SAPI5 TTS nong."""
     t0 = time.perf_counter()

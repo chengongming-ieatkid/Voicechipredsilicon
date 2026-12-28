@@ -1,7 +1,8 @@
 // ============================================================================
 // Testbench: tb_adaptive_vad
 // Kiem tra : 1) mic khoi dong toan 0 roi nen on lon, deu -> khong kich; 2) giong noi -> START,
-//            nghi 600 ms khong cat cau, im 700 ms -> END; 3) on tang dot ngot
+//            nghi 700 ms khong cat cau, tieng dong 30 ms
+//            khong lam dem lai, im 800 ms -> END; 3) on tang dot ngot
 //            -> tu ket thuc; 4) am thanh dao dong mai -> cat o MAX_FRAMES;
 //            5) PTT; 6) hp_filter chan DC va giu tin hieu 1 kHz.
 // ============================================================================
@@ -59,12 +60,17 @@ module tb_adaptive_vad;
         check(n_st == 0, "3 khung chua du de bat");
         frames(100, 16'd1500);
         check(n_st == 1 && n_ed == 0, "bat cau");
-        frames(60, 16'd420); frames(50, 16'd1500);
-        check(n_st == 1 && n_ed == 0, "nghi 600 ms khong cat");
-        frames(69, 16'd420);
-        check(n_ed == 0, "im 690 ms chua tat");
+        frames(70, 16'd420); frames(50, 16'd1500);
+        check(n_st == 1 && n_ed == 0, "nghi 700 ms khong cat");
+        frames(20, 16'd420); frames(4, 16'd1500); frames(76, 16'd420);
+        check(n_ed == 0, "tieng 40 ms thi dem lai");
+        frames(5, 16'd420);
+        check(n_ed == 1, "im 800 ms thi tat");
+        n_ed = 0; frames(20, 16'd1500);
+        frames(20, 16'd420); frames(3, 16'd1500); frames(56, 16'd420);
+        check(n_ed == 0, "790 ms co tieng dong chua tat");
         frames(2, 16'd420);
-        check(n_ed == 1, "im 700 ms thi tat");
+        check(n_ed == 1, "tieng dong 30 ms khong dem lai");
 
         frames(400, 16'd100); n_st = 0; n_ed = 0; t0 = fr;
         frames(700, 16'd900);

@@ -8,7 +8,8 @@
 //              nguong TAT thap hon (x 1.5/1.75/2/3) de khong cat cuoi cau.
 //            - Bat khi START_CONSEC khung lien tiep vuot nguong BAT.
 //            - Tat sau SILENCE_FRAMES khung duoi nguong TAT, hoac MAX_FRAMES
-//              khung ke tu luc bat (chong ket LISTEN khi qua on).
+//              khung ke tu luc bat (chong ket LISTEN khi qua on). Tieng dong
+//              ngan <= BLIP_FRAMES khung khong lam dem im lai tu dau.
 //            - Sau reset: bo SETTLE_FRAMES khung dau (INMP441 xuat toan 0 khi khoi
 //              dong, neu hoc se ra on nen = 0), nghe tu khung WARM_FRAMES (0.6 s).
 //            - PTT (SW[4] = 1) giu nguyen nhu energy_vad.
@@ -21,7 +22,8 @@
 
 module adaptive_vad #(
     parameter integer START_CONSEC   = 4,
-    parameter integer SILENCE_FRAMES = 70,
+    parameter integer SILENCE_FRAMES = 80,
+    parameter integer BLIP_FRAMES    = 3,
     parameter integer MAX_FRAMES     = 1200,
     parameter integer SETTLE_FRAMES  = 48,
     parameter integer WARM_FRAMES    = 60
@@ -107,8 +109,9 @@ module adaptive_vad #(
     // ---- Quyet dinh bat / tat ngay tai frame_valid (dung nguong khung truoc) ----
     wire above_on  = ({3'd0, frame_energy} >= th_on);
     wire above_off = ({3'd0, frame_energy} >= th_off);
-    reg [3:0]  hi_cnt;
+    reg [3:0]  hi_cnt;   // Truoc START: khung lien tiep >= BAT; sau START: >= TAT
     reg [7:0]  sil_cnt;
+    wire       real_sound = above_off && (hi_cnt >= BLIP_FRAMES);
     reg [11:0] len_cnt;
 
     always @(posedge clk) begin
@@ -137,7 +140,9 @@ module adaptive_vad #(
                 end
             end else if (frame_valid) begin
                 len_cnt <= len_cnt + 12'd1;
-                sil_cnt <= above_off ? 8'd0 : (sil_cnt + 8'd1);
+                hi_cnt  <= !above_off ? 4'd0 : (real_sound ? hi_cnt : hi_cnt + 4'd1);
+                if (real_sound)             sil_cnt <= 8'd0;
+                else if (sil_cnt != 8'hFF)  sil_cnt <= sil_cnt + 8'd1;
                 if ((!above_off && sil_cnt >= SILENCE_FRAMES - 1) || (len_cnt >= MAX_FRAMES - 1)) begin
                     speech_active <= 1'b0; speech_end_pulse <= 1'b1;
                 end

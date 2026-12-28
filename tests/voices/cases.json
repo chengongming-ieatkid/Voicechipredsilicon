@@ -1,0 +1,10 @@
+[
+  {"wav": "01_chao.wav", "vi": "Xin chào", "en_keys": ["hello|hi|greetings"]},
+  {"wav": "02_cam_on.wav", "vi": "Cảm ơn bạn", "en_keys": ["thank"]},
+  {"wav": "03_ten.wav", "vi": "Bạn tên là gì", "en_keys": ["name"]},
+  {"wav": "04_nha_ve_sinh.wav", "vi": "Nhà vệ sinh ở đâu", "en_keys": ["where", "toilet|restroom|bathroom|washroom"]},
+  {"wav": "05_gia.wav", "vi": "Cái này giá năm mươi nghìn đồng", "en_keys": ["50000|50 thousand|fifty thousand|50k"]},
+  {"wav": "06_thoi_tiet.wav", "vi": "Hôm nay trời đẹp, chúng ta đi uống cà phê nhé", "en_keys": ["today", "coffee"]},
+  {"wav": "07_dau_dau.wav", "vi": "Tôi bị đau đầu từ sáng hôm qua", "en_keys": ["head", "yesterday"]},
+  {"wav": "08_hop.wav", "vi": "Cuộc họp dời từ ba giờ chiều sang chín giờ sáng thứ hai tuần sau", "en_keys": ["meeting", "3|three", "9|nine", "monday"]}
+]

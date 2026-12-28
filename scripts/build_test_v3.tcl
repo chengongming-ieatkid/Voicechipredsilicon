@@ -1,13 +1,13 @@
 # ============================================================================
-# File    : scripts/build_test_v2.tcl
-# Chuc nang: Build ban TEST (VAD_V2=1: loc on + VAD tu bam nen).
-#            Khong ghi de voicebridge_full.bit; bao cao nam trong build/test_v2.
-# Chay    : source scripts/build_test_v2.tcl  (trong Vivado Tcl Shell)
+# File    : scripts/build_test_v3.tcl
+# Chuc nang: Build ban TEST V3 (VAD_V2=1: loc on, VAD tu bam nen, cho im 800 ms).
+#            Khong ghi de voicebridge_full.bit; bao cao nam trong build/test_v3.
+# Chay    : source scripts/build_test_v3.tcl  (trong Vivado Tcl Shell)
 # ============================================================================
 
 set script_dir [file dirname [file normalize [info script]]]
 set root_dir   [file normalize [file join $script_dir ..]]
-set build_dir  [file join $root_dir build test_v2]
+set build_dir  [file join $root_dir build test_v3]
 file mkdir $build_dir
 
 set part_name "xc7a35tcpg236-1"
@@ -78,5 +78,5 @@ if {[llength $worst_path] > 0} {
 }
 
 # Tao bitstream hoan chinh toan du an
-write_bitstream -force [file join $root_dir build voicebridge_test_v2.bit]
-puts "INFO: Hoan tat bitstream: $root_dir/build/voicebridge_test_v2.bit"
+write_bitstream -force [file join $root_dir build voicebridge_test_v3.bit]
+puts "INFO: Hoan tat bitstream: $root_dir/build/voicebridge_test_v3.bit"

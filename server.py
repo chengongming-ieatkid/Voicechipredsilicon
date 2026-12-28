@@ -7,9 +7,10 @@ Chay:
 """
 from __future__ import annotations
 
-import argparse, os, sys
+import argparse, os, sys, threading
 
 from fastapi import FastAPI, HTTPException, Request
+from fastapi.concurrency import run_in_threadpool
 from fastapi.responses import HTMLResponse
 import uvicorn
 
@@ -37,7 +38,7 @@ load_dotenv(os.path.join(ROOT_DIR, ".env"))
 
 from services.dashboard_state import DashboardStore
 from services.mock_ai import process_utterance as process_mock
-from services.real_ai import process_utterance_real
+from services.real_ai import process_utterance_real, warm_up_loop
 
 app = FastAPI(title="VoiceBridge Local Server", version="1.3")
 store = DashboardStore()
@@ -84,6 +85,9 @@ def api_state() -> dict:
 async def api_telemetry(request: Request) -> dict:
     payload = await request.json()
     if isinstance(payload, dict):
+        utt = payload.pop("utterance", None)
+        if isinstance(utt, dict):
+            store.add_utterance(**utt)
         store.update_telemetry(payload)
     return {"ok": True}
 
@@ -95,13 +99,15 @@ def api_clear() -> dict:
 
 
 @app.post("/translate")
-async def translate(request: Request) -> dict:
+async def translate(request: Request, history: int = 1) -> dict:
     pcm_bytes = await request.body()
     if len(pcm_bytes) < 2:
         raise HTTPException(status_code=400, detail="PCM body rong hoac qua ngan")
     try:
-        result = process_mock(pcm_bytes, sr=16000) if use_mock_mode() else process_utterance_real(pcm_bytes, sr=16000)
-        if result.get("en_text") != "(no speech)":
+        # Chay tren luong rieng: goi Gemini khong lam dung dashboard va ban dich som khac
+        engine = process_mock if use_mock_mode() else process_utterance_real
+        result = await run_in_threadpool(engine, pcm_bytes, 16000)
+        if history and result.get("en_text") != "(no speech)":
             store.add_utterance(
                 lang=str(result.get("lang") or "Tiếng Việt"),
                 vi_raw=str(result.get("vi_raw") or result.get("vi_text", "")),
@@ -128,6 +134,8 @@ def main() -> int:
         f"REAL AI ({os.getenv('GEMINI_MODEL', 'gemini-2.5-flash')} + Windows SAPI5 TTS)"
     )
     print(f"Live Dashboard: http://127.0.0.1:{args.port} | Che do: {mode_str}")
+    if not use_mock_mode():
+        threading.Thread(target=warm_up_loop, daemon=True).start()
     uvicorn.run(app, host="127.0.0.1", port=args.port, log_level="info")
     return 0
 
